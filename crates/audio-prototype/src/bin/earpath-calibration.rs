@@ -2,18 +2,18 @@ use anyhow::{bail, Context, Result};
 use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
-use std::f32::consts::TAU;
+use std::f64::consts::TAU;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const TEST_HZ: f32 = 100.0;
+const FREQUENCIES_HZ: [f64; 7] = [60.0, 80.0, 100.0, 120.0, 160.0, 200.0, 250.0];
 const STAGE_SECONDS: u64 = 3;
 const DEFAULT_OUTPUT_PEAK: f32 = 0.01;
 
 #[derive(Debug, Parser)]
-#[command(name = "earpath-calibration", about = "Low-level stepped-tone acoustic response check; not ANC")]
+#[command(name = "earpath-calibration", about = "Low-level stepped frequency response check; not ANC")]
 struct Args {
     /// EarPods inline microphone device-name substring.
     #[arg(long, default_value = "Headset")]
@@ -29,36 +29,35 @@ struct Args {
     level: f32,
 }
 
-fn name(device: &cpal::Device) -> String {
+fn device_name(device: &cpal::Device) -> String {
     device.name().unwrap_or_else(|_| "<unnamed>".into())
 }
 
-fn find(devices: Vec<cpal::Device>, needle: &str, kind: &str) -> Result<cpal::Device> {
+fn find_device(devices: Vec<cpal::Device>, needle: &str, kind: &str) -> Result<cpal::Device> {
     let needle = needle.to_lowercase();
     devices.into_iter()
-        .find(|d| name(d).to_lowercase().contains(&needle))
+        .find(|d| device_name(d).to_lowercase().contains(&needle))
         .with_context(|| format!("No {kind} device name contains '{needle}'. Use --list-devices."))
 }
 
 fn main() -> Result<()> {
     let args = Args::parse();
-    let host = cpal::default_host();
     if !args.level.is_finite() || !(0.001..=0.05).contains(&args.level) {
         bail!("--level must be between 0.001 and 0.05. No stream started.");
     }
-    let output_peak = args.level;
+    let host = cpal::default_host();
     if args.list_devices {
         println!("INPUTS:");
-        for d in host.input_devices()? { println!("  {}", name(&d)); }
+        for d in host.input_devices()? { println!("  {}", device_name(&d)); }
         println!("OUTPUTS:");
-        for d in host.output_devices()? { println!("  {}", name(&d)); }
+        for d in host.output_devices()? { println!("  {}", device_name(&d)); }
         return Ok(());
     }
 
-    let input = find(host.input_devices()?.collect(), &args.input, "input")?;
-    let output = find(host.output_devices()?.collect(), &args.output, "output")?;
-    let in_name = name(&input);
-    let out_name = name(&output);
+    let input = find_device(host.input_devices()?.collect(), &args.input, "input")?;
+    let output = find_device(host.output_devices()?.collect(), &args.output, "output")?;
+    let in_name = device_name(&input);
+    let out_name = device_name(&output);
     let in_supported = input.default_input_config().context("Could not read input format")?;
     let out_supported = output.default_output_config().context("Could not read output format")?;
     if in_supported.sample_format() != SampleFormat::F32 || out_supported.sample_format() != SampleFormat::F32 {
@@ -75,99 +74,86 @@ fn main() -> Result<()> {
     let in_config: StreamConfig = in_supported.into();
     let out_config: StreamConfig = out_supported.into();
 
+    // Stage 0 is silence; stages 1..=N are the listed tones.
+    // Atomic values are scaled by 1e9 so callback threads can publish f64 results.
     let stage = Arc::new(AtomicUsize::new(0));
     let stage_in = Arc::clone(&stage);
     let stage_out = Arc::clone(&stage);
     let running = Arc::new(AtomicBool::new(true));
     let running_out = Arc::clone(&running);
-    let phase = Arc::new(AtomicU64::new(0));
-    let phase_out = Arc::clone(&phase);
-    let tone_sum = Arc::new(AtomicU64::new(0));
-    let tone_count = Arc::new(AtomicU64::new(0));
-    let tone_sum_in = Arc::clone(&tone_sum);
-    let tone_count_in = Arc::clone(&tone_count);
-    let baseline_sum = Arc::new(AtomicU64::new(0));
-    let baseline_count = Arc::new(AtomicU64::new(0));
-    let baseline_sum_in = Arc::clone(&baseline_sum);
-    let baseline_count_in = Arc::clone(&baseline_count);
-    let baseline_bin = Arc::new(AtomicU64::new(0));
-    let tone_bin = Arc::new(AtomicU64::new(0));
-    let baseline_bin_in = Arc::clone(&baseline_bin);
-    let tone_bin_in = Arc::clone(&tone_bin);
+    let output_peak = args.level;
+    let n_stages = FREQUENCIES_HZ.len() + 1;
 
-    println!("EARPODS ACOUSTIC RESPONSE CHECK");
+    let magnitudes: Arc<Vec<AtomicU64>> =
+        Arc::new((0..n_stages).map(|_| AtomicU64::new(0)).collect());
+    let rms_sums: Arc<Vec<AtomicU64>> =
+        Arc::new((0..n_stages).map(|_| AtomicU64::new(0)).collect());
+    let frame_counts: Arc<Vec<AtomicU64>> =
+        Arc::new((0..n_stages).map(|_| AtomicU64::new(0)).collect());
+    let magnitudes_in = Arc::clone(&magnitudes);
+    let rms_sums_in = Arc::clone(&rms_sums);
+    let frame_counts_in = Arc::clone(&frame_counts);
+
+    println!("EARPODS STEPPED FREQUENCY RESPONSE CHECK");
     println!("Input:  {in_name} ({in_rate} Hz, {in_channels} ch)");
     println!("Output: {out_name} ({out_rate} Hz, {out_channels} ch)");
     println!("Output peak: {output_peak:.4} digital full scale (not an SPL calibration)");
-    println!("One silent baseline, then one {TEST_HZ:.0} Hz tone for {STAGE_SECONDS} seconds.");
-    println!("This is a deliberately audible signal check, NOT anti-noise. If uncomfortable, stop immediately.");
-    println!("Wear EarPods normally. Hold the inline microphone near the ear, without inserting it into the ear canal.");
-    println!("Set system volume low before starting. Stop with Ctrl+C if uncomfortable.");
+    println!("One silent baseline followed by {} tones, {} seconds each.", FREQUENCIES_HZ.len(), STAGE_SECONDS);
+    println!("This is a low-level test signal, NOT anti-noise or ANC.");
+    println!("Wear EarPods normally. Hold the inline microphone consistently near the ear, outside the ear canal.");
+    println!("Keep Windows volume at your already-tested setting; do not raise it. Stop if uncomfortable.");
 
     let input_stream = input.build_input_stream(
         &in_config,
         {
             let mut active_stage = usize::MAX;
-            let mut stage_samples: u64 = 0;
-            let mut stage_i = 0.0f64;
-            let mut stage_q = 0.0f64;
+            let mut sample_index: u64 = 0;
+            let mut accum_i = 0.0f64;
+            let mut accum_q = 0.0f64;
             let mut window_sum = 0.0f64;
+            let mut square_sum = 0.0f64;
+            let mut frames_seen: u64 = 0;
+
             move |data: &[f32], _| {
                 if data.is_empty() || in_channels == 0 { return; }
                 let index = stage_in.load(Ordering::Relaxed);
-                if index > 1 {
-                    if active_stage == 1 && stage_samples > 0 {
-                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
-                            / window_sum.max(1.0);
-                        tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    }
-                    active_stage = index;
-                    return;
-                }
+                if index >= n_stages { return; }
 
                 if index != active_stage {
-                    if active_stage == 0 && stage_samples > 0 {
-                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
+                    if active_stage < n_stages && frames_seen > 0 && active_stage > 0 {
+                        let amplitude = 2.0 * (accum_i * accum_i + accum_q * accum_q).sqrt()
                             / window_sum.max(1.0);
-                        baseline_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    } else if active_stage == 1 && stage_samples > 0 {
-                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
-                            / stage_samples as f64;
-                        tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                        magnitudes_in[active_stage].store((amplitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     }
                     active_stage = index;
-                    stage_samples = 0;
-                    stage_i = 0.0;
-                    stage_q = 0.0;
+                    sample_index = 0;
+                    accum_i = 0.0;
+                    accum_q = 0.0;
                     window_sum = 0.0;
+                    square_sum = 0.0;
+                    frames_seen = 0;
                 }
 
-                let mut sum = 0.0f64;
+                let frequency = if index == 0 { 100.0 } else { FREQUENCIES_HZ[index - 1] };
+                let total_samples = (STAGE_SECONDS * in_rate as u64).max(2) as f64;
                 for frame in data.chunks(in_channels) {
-                    let mono = frame.iter().map(|x| *x as f64).sum::<f64>() / frame.len() as f64;
-                    sum += mono * mono;
-                    // Hann-window the coherent detector to reduce leakage from
-                    // unrelated nearby frequencies and callback-boundary effects.
-                    let n_total = (STAGE_SECONDS * in_rate as u64).max(2) as f64;
-                    let position = stage_samples as f64;
-                    let window = 0.5 - 0.5 * (std::f64::consts::TAU * position / (n_total - 1.0)).cos();
-                    let angle = std::f64::consts::TAU * TEST_HZ as f64
-                        * position / in_rate as f64;
-                    stage_i += mono * window * angle.cos();
-                    stage_q += mono * window * angle.sin();
-                    window_sum += window;
-                    stage_samples += 1;
+                    let mono = frame.iter().map(|v| *v as f64).sum::<f64>() / frame.len() as f64;
+                    square_sum += mono * mono;
+                    if index > 0 {
+                        let pos = sample_index as f64;
+                        let window = 0.5 - 0.5 * (TAU * pos / (total_samples - 1.0)).cos();
+                        let angle = TAU * frequency * pos / in_rate as f64;
+                        accum_i += mono * window * angle.cos();
+                        accum_q += mono * window * angle.sin();
+                        window_sum += window;
+                    }
+                    sample_index += 1;
+                    frames_seen += 1;
                 }
 
-                let frames = data.len() / in_channels;
-                if frames > 0 {
-                    if index == 0 {
-                        baseline_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                        baseline_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
-                    } else {
-                        tone_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                        tone_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
-                    }
+                if frames_seen > 0 {
+                    rms_sums_in[index].store((square_sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    frame_counts_in[index].store(frames_seen * 1_000_000_000, Ordering::Relaxed);
                 }
             }
         },
@@ -177,25 +163,32 @@ fn main() -> Result<()> {
 
     let output_stream = output.build_output_stream(
         &out_config,
-        move |data: &mut [f32], _| {
-            if !running_out.load(Ordering::Relaxed) {
-                data.fill(0.0);
-                return;
+        {
+            let mut active_stage = usize::MAX;
+            let mut phase = 0.0f64;
+            move |data: &mut [f32], _| {
+                if !running_out.load(Ordering::Relaxed) {
+                    data.fill(0.0);
+                    return;
+                }
+                let index = stage_out.load(Ordering::Relaxed);
+                if index == 0 || index >= n_stages {
+                    data.fill(0.0);
+                    active_stage = index;
+                    return;
+                }
+                if index != active_stage {
+                    phase = 0.0;
+                    active_stage = index;
+                }
+                let frequency = FREQUENCIES_HZ[index - 1];
+                let increment = TAU * frequency / out_rate as f64;
+                for frame in data.chunks_mut(out_channels) {
+                    let sample = phase.sin() as f32 * output_peak;
+                    for channel in frame.iter_mut() { *channel = sample; }
+                    phase = (phase + increment) % TAU;
+                }
             }
-            let index = stage_out.load(Ordering::Relaxed);
-            if index == 0 || index > 1 {
-                data.fill(0.0);
-                return;
-            }
-            let frequency = TEST_HZ;
-            let mut sample_phase = f64::from_bits(phase_out.load(Ordering::Relaxed));
-            let increment = TAU as f64 * frequency as f64 / out_rate as f64;
-            for frame in data.chunks_mut(out_channels) {
-                let value = (sample_phase.sin() as f32) * output_peak;
-                for sample in frame.iter_mut() { *sample = value; }
-                sample_phase = (sample_phase + increment) % (TAU as f64);
-            }
-            phase_out.store(sample_phase.to_bits(), Ordering::Relaxed);
         },
         |err| eprintln!("Output stream error: {err}"),
         None,
@@ -206,35 +199,34 @@ fn main() -> Result<()> {
 
     let start = Instant::now();
     stage.store(0, Ordering::Release);
-    println!("Silent baseline (no generated tone)");
+    println!("Baseline: silence");
     thread::sleep(Duration::from_secs(STAGE_SECONDS));
-    stage.store(1, Ordering::Release);
-    println!("100 Hz tone now — can you hear it?");
-    thread::sleep(Duration::from_secs(STAGE_SECONDS));
-    stage.store(2, Ordering::Release);
+    for (i, frequency) in FREQUENCIES_HZ.iter().enumerate() {
+        let index = i + 1;
+        stage.store(index, Ordering::Release);
+        println!("Test tone: {frequency:.0} Hz");
+        thread::sleep(Duration::from_secs(STAGE_SECONDS));
+    }
+    stage.store(n_stages, Ordering::Release);
     running.store(false, Ordering::Release);
     drop(output_stream);
     drop(input_stream);
 
-    println!("\nRESPONSE SUMMARY");
-    let base_sum = baseline_sum.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let base_frames = baseline_count.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let baseline_rms = if base_frames > 0.0 { (base_sum / base_frames).sqrt() } else { 0.0 };
-    let measured_sum = tone_sum.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let measured_frames = tone_count.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let tone_rms = if measured_frames > 0.0 { (measured_sum / measured_frames).sqrt() } else { 0.0 };
-    let baseline_bin = baseline_bin.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let tone_bin = tone_bin.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    println!("Silent baseline broadband RMS: {:.7} ({} frames)", baseline_rms, base_frames as u64);
-    println!("100 Hz stage broadband RMS: {:.7} ({} frames)", tone_rms, measured_frames as u64);
-    println!("100 Hz Hann lock-in amplitude — baseline: {:.7}, tone stage: {:.7}", baseline_bin, tone_bin);
-    if baseline_bin > 0.0 {
-        println!("Tone/baseline 100 Hz ratio: {:.3}x", tone_bin / baseline_bin);
-    } else {
-        println!("Tone/baseline 100 Hz ratio: unavailable (baseline below measurement resolution)");
+    println!("\nFREQUENCY RESPONSE SUMMARY");
+    println!("Frequency | Mic tone amplitude | Broadband RMS | Frames");
+    for (i, frequency) in FREQUENCIES_HZ.iter().enumerate() {
+        let index = i + 1;
+        let amp = magnitudes[index].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+        let sum = rms_sums[index].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+        let frames = frame_counts[index].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+        let rms = if frames > 0.0 { (sum / frames).sqrt() } else { 0.0 };
+        println!("{:>8.0} Hz | {:>18.7} | {:>13.7} | {}", frequency, amp, rms, frames as u64);
     }
-    println!("\nElapsed: {:.1}s", start.elapsed().as_secs_f64());
-    println!("Interpretation: Hann-windowed lock-in estimates the microphone component near 100 Hz. It does not measure output-to-input phase, calibrated SPL, or the complete secondary path; do not treat it as ANC validation.");
-    println!("The inline microphone is outside the ear canal; results depend strongly on how it is held.");
+    let base_sum = rms_sums[0].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+    let base_frames = frame_counts[0].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+    let base_rms = if base_frames > 0.0 { (base_sum / base_frames).sqrt() } else { 0.0 };
+    println!("Silent baseline broadband RMS: {:.7} ({} frames)", base_rms, base_frames as u64);
+    println!("Elapsed: {:.1}s", start.elapsed().as_secs_f64());
+    println!("LIMITATIONS: This reports per-frequency microphone amplitude only. It does NOT measure output-to-input phase, calibrated SPL, or a complete secondary-path FIR. Do not treat it as ANC validation.");
     Ok(())
 }
