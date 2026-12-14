@@ -94,7 +94,7 @@ fn run_simulation() -> (f32, f32) {
         errors[n] = error;
 
         let norm = filtered_history.iter().map(|x| x * x).sum::<f32>() + epsilon;
-        let step = (mu * error / norm).clamp(-0.05, 0.05);
+        let step = (-mu * error / norm).clamp(-0.05, 0.05);
 
         for (weight, filtered_sample) in weights.iter_mut().zip(filtered_history.iter()) {
             *weight = (*weight + step * filtered_sample).clamp(-2.0, 2.0);
