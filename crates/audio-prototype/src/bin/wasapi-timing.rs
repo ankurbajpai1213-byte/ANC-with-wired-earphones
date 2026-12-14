@@ -175,6 +175,26 @@ fn main() -> Result<()> {
     let mut render_qpc_regressions = 0u64;
 
     while start.elapsed() < duration {
+        // Take a render-clock/QPC and padding snapshot first. Both are sampled
+        // before processing capture packets, so each pair uses one coherent
+        // render observation rather than mixing timestamps from adjacent polls.
+        let (_device_position, render_qpc) = render_clock.get_position()
+            .context("Could not read WASAPI render clock")?;
+        if render_qpc != 0 {
+            if let Some(previous) = last_render_qpc_hns {
+                if render_qpc < previous {
+                    render_qpc_regressions += 1;
+                }
+            }
+            last_render_qpc_hns = Some(render_qpc);
+            render_clock_samples += 1;
+        }
+        let padding_at_observation = render.get_current_padding()?;
+        render_padding_min = render_padding_min.min(padding_at_observation);
+        render_padding_max = render_padding_max.max(padding_at_observation);
+        render_padding_sum += padding_at_observation as u64;
+        render_padding_samples += 1;
+
         // Drain every currently available capture packet.
         loop {
             let next_frames = capture_client.get_next_packet_size()?
@@ -211,8 +231,7 @@ fn main() -> Result<()> {
                 if let Some(render_qpc_hns) = last_render_qpc_hns {
                     // Estimate the next render presentation horizon by adding the
                     // current render padding to the render clock's QPC observation.
-                    let padding = render.get_current_padding()? as f64;
-                    let padding_hns = padding * HNS_PER_SECOND / render_rate as f64;
+                    let padding_hns = padding_at_observation as f64 * HNS_PER_SECOND / render_rate as f64;
                     let estimated_presentation_qpc = render_qpc_hns as f64 + padding_hns;
                     let age_ms = (estimated_presentation_qpc - info.timestamp as f64) / 10_000.0;
                     if age_ms.is_finite() {
@@ -224,25 +243,6 @@ fn main() -> Result<()> {
                 }
             }
         }
-
-        // Observe the render device clock in the same QPC time domain.
-        let (_device_position, render_qpc) = render_clock.get_position()
-            .context("Could not read WASAPI render clock")?;
-        if render_qpc != 0 {
-            if let Some(previous) = last_render_qpc_hns {
-                if render_qpc < previous {
-                    render_qpc_regressions += 1;
-                }
-            }
-            last_render_qpc_hns = Some(render_qpc);
-            render_clock_samples += 1;
-        }
-
-        let padding = render.get_current_padding()?;
-        render_padding_min = render_padding_min.min(padding);
-        render_padding_max = render_padding_max.max(padding);
-        render_padding_sum += padding as u64;
-        render_padding_samples += 1;
 
         // Keep the output stream alive with digital silence. No acoustic probe is played.
         let available = render.get_available_space_in_frames()? as usize;
