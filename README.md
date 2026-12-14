@@ -34,8 +34,8 @@ Prerequisites:
 Run:
 
 ```powershell
-cargo run -- --list-devices
-cargo run -- --level 0.015
+cargo run -p audio-prototype -- --list-devices
+cargo run -p audio-prototype -- --level 0.015
 ```
 
 Start at a low listening volume. The application limits its digital output level, but actual sound pressure depends on the operating system, device and earphones. Stop immediately if the sound is uncomfortable.
