@@ -40,6 +40,7 @@ The second command runs the **masking diagnostic**, not ANC. Start at low system
 ## Architecture
 
 - `crates/audio-prototype`: current diagnostic capture/playback and masking experiment.
+- `crates/audio-prototype/src/bin/mic-correlation.rs`: compares two microphone signals to assess whether they observe correlated environmental sound; this is a screening test, not proof of ANC.
 - `docs/technical-spec.md`: ANC-first technical specification.
 - `docs/anc-feasibility.md`: ANC constraints and validation protocol.
 - `docs/development-plan.md`: development milestones.
