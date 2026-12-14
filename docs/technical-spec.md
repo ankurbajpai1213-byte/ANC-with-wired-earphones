@@ -1,155 +1,94 @@
-# Technical Specification — ANC-First Universal Audio Application
+# Product and Technical Specification — Adaptive Noise Reduction
 
-**Status:** Engineering baseline  
-**Version:** 3.0 — ANC-first  
-**Platform sequence:** Windows → macOS → Linux; browser companion after native audio feasibility  
+**Status:** Revised product direction  
+**Platform:** Windows first  
 **Product name:** TBD
 
-## 1. Product objective
+## 1. Product definition
 
-The primary objective is to actively reduce environmental sound pressure reaching a user's ears by generating an appropriately phased anti-noise signal through their existing earphones. The product should work with ordinary available hardware wherever acoustic and latency conditions permit, without requiring proprietary headphones.
+Build useful software noise reduction for audio signals, starting with steady tonal noise (mains hum, fan/engine harmonics) in a microphone-monitor or communications path. Maintain a separate research track for physical acoustic ANC.
 
-Universal compatibility is a product aspiration, not a technically guaranteed property. The application must assess the actual microphone, output transducer, acoustic geometry and latency. It must report unsupported configurations honestly.
+These are different products technically:
+- **Signal noise reduction:** processes audio captured by a microphone before it is monitored, recorded or transmitted. It can reduce components in that signal, but does not make the room quieter.
+- **Acoustic ANC:** plays anti-noise through an earphone/speaker to reduce sound pressure at a specific listening position. It requires a predictable/correlated reference, sufficient preview or predictability, low stable latency, a characterised speaker-to-error-microphone path and a suitable error measurement.
 
-Adaptive sound masking is a secondary fallback. It must never be labelled ANC.
+The current laptop microphone array and wired EarPods inline microphone can support software signal-processing experiments. They do not, by themselves, establish a reliable in-ear ANC feedback path.
 
-## 2. Product principles
+## 2. Product scope
 
-1. Genuine acoustic ANC is the primary engineering objective.
-2. No proprietary headset is required by the product vision.
-3. Hardware qualification is configuration-specific; do not promise ANC on every device.
-4. Local processing by default; no audio recording/upload by default.
-5. No unbounded adaptive filter, runaway gain or uncontrolled anti-noise output.
-6. Immediate mute/bypass and fail-safe disable are mandatory.
-7. Browser and native desktop capabilities must be distinguished.
+### P0 — Windows software noise reduction
+- Select microphone input and playback/monitor output.
+- Start with adaptive tonal noise reduction for steady hum and harmonics.
+- Provide explicit bypass, reset and conservative processing strength.
+- Keep output gain fixed or user-limited; never auto-raise volume.
+- Display input/output clipping and stream health.
+- Provide clean microphone monitoring and, later, virtual-microphone integration for communications apps if Windows routing permits.
+- Keep speech quality and latency as first-class acceptance criteria.
 
-## 3. User-facing capability priorities
+### P1 — Broader signal noise reduction
+- Evaluate spectral noise suppression for relatively stationary broadband noise.
+- Add speech-preserving reduction only after objective and listening tests.
+- Do not promise removal of impulsive hammering, honks or arbitrary transient sounds.
+- State clearly which path is processed (microphone input, monitor output, or application audio); do not imply system-wide audio capture where the platform does not provide it.
 
-### P0 — Native audio feasibility
-- Enumerate input/output devices, formats, sample rates, channels and supported buffer configurations.
-- Select reference microphone and earphone output independently.
-- Measure round-trip and capture-to-playback latency.
-- Detect clipping, underruns, stream discontinuity and device changes.
-- Provide a safe bypass/mute path.
-- Capture and playback test signals for controlled system identification.
+### P2 — Acoustic ANC feasibility research
+- Capture reference and error signals with a shared clock or reliable hardware timestamps.
+- Measure reference-to-ear-position coherence under controlled repeatable noise.
+- Characterise output-transducer-to-error-sensor secondary path, including phase and delay.
+- Estimate actual end-to-end latency and drift using native timestamp facilities; callback cadence is not sample alignment.
+- Keep controller disconnected from live output until the above gates pass.
+- Validate ANC-off/on with an independent microphone at/near the listening position.
 
-### P1 — Feedforward ANC research prototype
-- Acquire a reference signal from the best available ambient microphone.
-- Estimate/characterise the secondary path from output transducer to measurement position.
-- Implement bounded FxLMS as the first adaptive-control candidate.
-- Use conservative output bounds, coefficient bounds and convergence monitoring.
-- Initially test on repeatable low-frequency noise in a controlled acoustic setup.
-- Do not enable user-facing ANC until independent acoustic measurements demonstrate stable reduction.
+## 3. Current hardware assessment
 
-### P1 — Hardware suitability and calibration
-- Determine whether laptop microphone, inline earphone microphone or another already-present microphone provides a sufficiently correlated reference.
-- Characterise earphone fit, seal, output response and acoustic path.
-- Where a suitable near-ear error microphone exists, investigate feedback and hybrid ANC.
-- Provide configuration states: ANC unavailable, research/experimental, validated for this configuration.
-- Revalidate after device changes and relevant geometry changes.
-
-### P2 — Feedback and hybrid ANC
-- Feedback ANC uses a microphone measuring residual sound close to the ear.
-- Hybrid ANC combines reference feedforward and near-ear feedback.
-- Do not imply that an inline voice microphone is equivalent to an in-ear error microphone.
-- If no suitable error microphone exists, limit the system to validated feedforward experiments.
-
-### P2 — Secondary adaptive masking
-- Brown/pink/white noise and optional soundscapes.
-- User-controlled level and conservative output ceiling.
-- Optional adaptive level based on environmental analysis.
-- Clearly presented as masking, not cancellation.
-- Never auto-increase volume without user-set limits.
-
-### P3 — Browser companion
-- Explicit microphone permission and Web Audio/AudioWorklet processing.
-- Measure browser path latency and output constraints.
-- Browser cannot access arbitrary system audio or guarantee exclusive low-latency routing.
-- ANC is available only if a browser/device configuration passes the same acoustic validation; otherwise offer masking only.
-
-### P3 — Additional operating systems
-- macOS Core Audio adapter.
-- Linux PipeWire/ALSA adapter.
-- Shared DSP and controller code where platform-independent.
+Laptop microphone array + wired EarPods + inline cable microphone:
+- Plausible for a software microphone noise-reduction prototype.
+- May permit controlled tonal reference experiments.
+- Not proven suitable for everyday acoustic ANC.
+- Inline cable microphone is not an in-ear error microphone; holding it near the ear is a temporary measurement arrangement and is not a stable end-user configuration.
+- Open-fit EarPods have limited passive isolation, reducing achievable perceived reduction even where electronic cancellation is possible.
 
 ## 4. Architecture
 
-- Desktop shell: Tauri 2 + React + TypeScript.
-- Core DSP/control: Rust.
-- Windows audio: WASAPI adapter.
-- macOS audio: Core Audio adapter.
-- Linux audio: PipeWire, with ALSA compatibility as appropriate.
-- Browser: Web Audio API + AudioWorklet.
-- Settings: SQLite when persistence is introduced.
+- Core DSP: Rust.
+- Windows audio I/O: CPAL/WASAPI, with a future dedicated WASAPI engine for common-clock capture/render where needed.
+- Separate modules: device I/O, signal noise reduction, ANC research controller, safety supervision and UI.
+- Real-time callbacks must avoid blocking, dynamic allocation and locks with unbounded wait.
+- Windows desktop UI follows only after a useful and validated processing path exists.
 
-Separate device I/O, signal conditioning, system identification, ANC control, safety supervision, masking fallback and UI. Real-time audio callbacks must avoid blocking, allocation and locks with unbounded wait.
+## 5. Safety, privacy and honesty
 
-## 5. ANC signal path
-
-### Feedforward
-Reference microphone → conditioning/synchronisation → reference signal → secondary-path model → FxLMS controller → safety supervisor/limiter → earphone output → acoustic path → listening position.
-
-### Feedback
-Near-ear error microphone → residual-noise conditioning → feedback controller → safety supervisor → earphone output.
-
-### Hybrid
-Combine feedforward prediction with feedback correction only after each path is independently stable and characterised.
-
-### Why microphone placement matters
-A laptop microphone or inline cable microphone is physically separated from the ear. It may observe a different acoustic field and may not provide a sufficiently correlated preview of the sound at the eardrum. It cannot be treated as an in-ear error sensor. Ordinary earphones usually do not expose a microphone inside the ear canal.
-
-## 6. Latency and acoustic constraints
-
-- Measure actual capture-to-output latency; buffer size alone is not a sufficient measurement.
-- Record sample-rate conversion, driver, device, transport and scheduling contributions.
-- Treat Bluetooth as a separate, likely high-latency compatibility class.
-- Start with low-frequency, relatively predictable disturbances; broadband/transient noise is harder.
-- ANC is most practical where the disturbance is predictable and the earphone provides adequate acoustic isolation and output authority.
-- Spatial mismatch, head movement, fit changes and reflections can reduce cancellation or create amplification.
-
-## 7. Safety and privacy
-
-- ANC disabled by default until configuration validation.
-- Hard digital output and adaptive-coefficient bounds.
-- Smooth transitions; no sudden gain changes.
-- Immediate mute/bypass.
-- Disable on clipping, underrun, device switch, lost reference, unstable coefficients or failed health checks.
-- No recording retention or cloud audio upload by default.
+- No arbitrary inverse-microphone playback.
+- No live ANC without measured secondary path, timestamp alignment and independent acoustic validation.
+- Hard output limits, immediate mute/bypass and fault shutdown.
+- No audio retention or cloud upload by default.
 - A digital amplitude limit is not a calibrated sound-pressure limit.
 - No medical or hearing-protection claims.
+- Label tonal reduction as microphone/audio signal processing, not room noise cancellation.
 
-## 8. Acceptance criteria
+## 6. Acceptance criteria
 
-### Native audio foundation
-- Stable capture/playback on supported formats.
-- Device selection and graceful device disconnect/recovery.
-- Measured latency with documented test conditions.
-- No persistent underruns during a 30-minute test.
+### Software noise reduction
+- Processing can be bypassed instantly and bypass is bit-transparent.
+- Stable output with no NaN/Inf, clipping or runaway coefficients.
+- Tonal test fixtures show repeatable reduction at targeted frequencies.
+- Speech/noise listening tests document artefacts and intelligibility.
+- End-to-end monitor latency and CPU usage measured on Windows.
+- User can select device and processing strength without unexpected level changes.
 
-### ANC
-- Independent measurement microphone at/near the listening position.
-- Identical source, geometry and output conditions for ANC-off and ANC-on trials.
-- Repeatable frequency-dependent reduction beyond measurement variability.
-- Report both reduction and any amplification bands.
-- Stable controller under tested movement/noise conditions.
-- Immediate bypass and automatic disable on fault.
-- Compatibility claim limited to the tested device/microphone/earphone configuration.
+### Acoustic ANC
+- Shared-clock or timestamp-aligned reference/error streams.
+- Measured reference coherence at target location.
+- Measured secondary path including phase/delay.
+- Independent ear-position microphone confirms repeatable reduction beyond measurement variability.
+- No unacceptable amplification bands; immediate bypass and stable operation.
+- Compatibility claim limited to the exact tested hardware/geometry.
 
-### Masking fallback
-- Clearly distinguished from ANC.
-- No clipping, abrupt gain changes or uncontrolled loudness.
-- User-controlled level with conservative limit.
+## 7. Release sequence
 
-## 9. Development milestones
-
-1. Device/format discovery, latency and stream stability.
-2. Acoustic measurement harness and microphone suitability assessment.
-3. Secondary-path identification.
-4. Bounded feedforward FxLMS laboratory prototype.
-5. Independent acoustic validation and configuration compatibility report.
-6. Windows ANC-first desktop MVP for validated configurations; masking fallback for others.
-7. Feedback/hybrid research where suitable near-ear error sensing exists.
-8. Browser masking and ANC feasibility assessment.
-9. macOS/Linux ports and broader compatibility testing.
-
-ANC feasibility and acoustic validation are critical path gates, not assumed deliverables.
+1. Windows tonal microphone-noise-reduction MVP.
+2. Speech-preserving broadband reduction assessment.
+3. Desktop interface and communications routing.
+4. Acoustic ANC feasibility decision by hardware configuration.
+5. Only if feasibility gates pass: controlled low-frequency ANC experiment.
+6. Additional platforms after Windows product value is demonstrated.
