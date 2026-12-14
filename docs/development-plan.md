@@ -1,50 +1,63 @@
-# Development Plan
+# Development Plan — ANC First
 
-## Sprint 0 — prove the audio path
-- [ ] Install stable Rust toolchain and build tools.
-- [ ] Run `cargo run -p audio-prototype -- --list-devices`.
-- [ ] Confirm default microphone and earphone output are correct.
-- [ ] Run the low-level masking prototype.
-- [ ] Confirm microphone RMS changes when the environment changes.
-- [ ] Record device formats and driver details.
-- [ ] Measure capture-to-output latency with a repeatable loopback test.
+The primary product outcome is measurable acoustic noise reduction at the listener's ear. The current brown-noise command-line program is only an audio I/O diagnostic and masking fallback; it is not the first ANC milestone.
 
-## Sprint 1 — harden audio I/O
-- Support common integer and floating-point sample formats.
-- Add explicit device selection.
-- Add stream recovery and device-change handling.
-- Add callback-safe shared state and bounded telemetry.
-- Add unit tests for noise generators and level controls.
+## Sprint 0 — native audio and latency baseline
+- [ ] Build and run the Rust workspace on Windows.
+- [ ] Enumerate all input/output devices and supported formats.
+- [ ] Add explicit device selection rather than relying only on defaults.
+- [ ] Measure capture-to-playback latency using a repeatable loopback/impulse method.
+- [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
+- [ ] Test laptop microphone and inline earphone microphone separately.
+- [ ] Keep masking test available only as a diagnostic/fallback.
 
-## Sprint 2 — environmental analysis
-- Add windowed RMS, peak and FFT spectrum analysis.
-- Add frequency-band energy metrics.
-- Add noise stability and transient detection.
-- Keep raw microphone audio in memory only.
+**Exit gate:** Stable, measurable, selectable full-duplex audio path with documented latency.
 
-## Sprint 3 — adaptive masking
-- Add brown, pink and white noise generators.
-- Add user-controlled fixed and adaptive modes.
-- Smooth all transitions and enforce hard gain limits.
-- Conduct small controlled listening tests.
+## Sprint 1 — acoustic measurement and microphone suitability
+- [ ] Define repeatable noise-source and microphone/earphone geometry.
+- [ ] Establish baseline spectrum at/near the listening position with processing off.
+- [ ] Measure reference-microphone correlation with the disturbance at the listening position.
+- [ ] Determine whether laptop and inline microphones provide a usable reference signal.
+- [ ] Record limitations caused by movement, distance and fit.
+- [ ] Use an independent measurement microphone for R&D validation.
 
-## Sprint 4 — ANC feasibility
-- Measure end-to-end latency per configuration.
-- Build a controlled secondary-path identification experiment.
-- Prototype FxLMS offline first, then in a bounded real-time harness.
-- Use an independent measurement microphone near the listening position.
-- Apply go/no-go criteria from `anc-feasibility.md`.
+**Exit gate:** At least one reproducible configuration with a usable reference signal and measurable output path. If none exists with the available setup, document the limitation before implementing real-time cancellation.
 
-## Sprint 5 — desktop product shell
-- Add Tauri 2 and React/TypeScript.
-- Expose device, level and session controls.
-- Keep audio callbacks independent of UI rendering.
-- Add accessibility, keyboard controls and emergency bypass.
+## Sprint 2 — secondary-path identification
+- [ ] Build low-level test-signal generation with strict output bounds.
+- [ ] Estimate the output-transducer-to-measurement-position acoustic path.
+- [ ] Validate the estimate against independent measurements.
+- [ ] Detect clipping, nonlinearities and changing path conditions.
 
-## Sprint 6 — browser companion
-- Implement Web Audio capture and AudioWorklet masking.
-- Explain browser permission and output-routing limitations.
-- Do not advertise browser ANC parity.
+**Exit gate:** A repeatable secondary-path estimate for a named hardware/geometry configuration.
+
+## Sprint 3 — feedforward FxLMS laboratory prototype
+- [ ] Implement FxLMS offline against recorded test signals.
+- [ ] Unit-test convergence, coefficient bounds and failure cases.
+- [ ] Move to a bounded real-time harness only after offline tests pass.
+- [ ] Start with predictable low-frequency noise and fixed geometry.
+- [ ] Implement immediate bypass and automatic disable on instability.
+- [ ] Compare ANC-off/ANC-on spectra at the same listening position.
+
+**Exit gate:** Repeatable reduction beyond measurement uncertainty, without unacceptable amplification bands or instability.
+
+## Sprint 4 — Windows ANC-first prototype
+- [ ] Add a minimal desktop UI for devices, calibration, ANC state and bypass.
+- [ ] Show ANC unavailable/experimental/validated states honestly.
+- [ ] Re-run validation after device or configuration changes.
+- [ ] Retain masking as an explicitly labelled fallback only.
+- [ ] Run extended stability and usability tests.
+
+## Sprint 5 — feedback/hybrid research
+- [ ] Investigate feedback ANC only with a suitable near-ear error microphone.
+- [ ] Combine feedforward and feedback only after independent stability.
+- [ ] Validate each hardware class separately.
+
+## Sprint 6 — browser and additional OS
+- [ ] Browser AudioWorklet capture/playback and latency study.
+- [ ] Browser ANC only if its actual configuration passes acoustic validation.
+- [ ] macOS Core Audio port.
+- [ ] Linux PipeWire/ALSA port.
 
 ## Release gates
-No public ANC claim until repeatable acoustic tests demonstrate stable reduction at the listening position on the named hardware configurations.
+No public ANC performance claim until independent acoustic tests show repeatable reduction at/near the listening position for the named configuration. A masking-only configuration must be labelled masking-only.
