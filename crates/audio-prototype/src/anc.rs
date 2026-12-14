@@ -199,13 +199,11 @@ mod tests {
         let mut seed = 0x1234_5678u32;
         let mut residual_energy = 0.0f64;
         let mut disturbance_energy = 0.0f64;
-        let mut control = 0.0f32;
-
         for n in 0..40_000 {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let x = ((seed >> 8) as f32 / 16_777_216.0 - 0.5) * 2.0;
             let disturbance = 0.015 * x;
-            control = controller.generate(x);
+            let control = controller.generate(x);
             let error = disturbance + 0.5 * control;
             controller.adapt(error);
             if n > 5_000 {
