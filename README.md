@@ -40,6 +40,7 @@ cargo run -p audio-prototype --bin audio-devices
 cargo run -p audio-prototype --bin duplex-check -- --input 0 --output 1 --seconds 30
 cargo run -p audio-prototype --bin stream-timestamps -- --input 1 --output 1 --seconds 30
 cargo run -p audio-prototype --bin wasapi-timing -- --seconds 30
+cargo run -p audio-prototype --bin fxlms-lab
 ```
 
 The second command runs the **masking diagnostic**, not ANC. Start at low system volume. The digital output ceiling is not a calibrated SPL limit.
