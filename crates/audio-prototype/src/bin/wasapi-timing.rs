@@ -13,12 +13,12 @@ const HNS_PER_SECOND: f64 = 10_000_000.0;
     about = "Measures native WASAPI capture packet timestamps and render clock timing; outputs digital silence"
 )]
 struct Args {
-    /// Capture endpoint index from WASAPI enumeration (0 = default capture endpoint).
-    #[arg(long, default_value_t = 0)]
-    input: usize,
-    /// Render endpoint index from WASAPI enumeration (0 = default render endpoint).
-    #[arg(long, default_value_t = 0)]
-    output: usize,
+    /// Optional capture endpoint index from WASAPI enumeration. Omit to use Windows default.
+    #[arg(long)]
+    input: Option<usize>,
+    /// Optional render endpoint index from WASAPI enumeration. Omit to use Windows default.
+    #[arg(long)]
+    output: Option<usize>,
     /// Test duration in seconds.
     #[arg(long, default_value_t = 30)]
     seconds: u64,
@@ -55,15 +55,22 @@ fn main() -> Result<()> {
     let input_count = input_devices.get_nbr_devices()?;
     let output_count = output_devices.get_nbr_devices()?;
 
-    if args.input >= input_count as usize {
-        bail!("Capture endpoint index {} is out of range ({} endpoints).", args.input, input_count);
-    }
-    if args.output >= output_count as usize {
-        bail!("Render endpoint index {} is out of range ({} endpoints).", args.output, output_count);
-    }
-
-    let input_device = input_devices.get_device_at_index(args.input as u32)?;
-    let output_device = output_devices.get_device_at_index(args.output as u32)?;
+    let input_device = if let Some(index) = args.input {
+        if index >= input_count as usize {
+            bail!("Capture endpoint index {index} is out of range ({input_count} endpoints).");
+        }
+        input_devices.get_device_at_index(index as u32)?
+    } else {
+        enumerator.get_default_device(Direction::Capture)?
+    };
+    let output_device = if let Some(index) = args.output {
+        if index >= output_count as usize {
+            bail!("Render endpoint index {index} is out of range ({output_count} endpoints).");
+        }
+        output_devices.get_device_at_index(index as u32)?
+    } else {
+        enumerator.get_default_device(Direction::Render)?
+    };
     let input_name = input_device.get_friendlyname().unwrap_or_else(|_| "<capture endpoint>".into());
     let output_name = output_device.get_friendlyname().unwrap_or_else(|_| "<render endpoint>".into());
 
