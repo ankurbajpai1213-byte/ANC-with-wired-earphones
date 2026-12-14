@@ -95,3 +95,10 @@ Command: `cargo run -p audio-prototype --bin stream-timestamps -- --input 1 --ou
 - The input result is not zero capture latency. CPAL's input timestamp pair did not yield a usable duration on this Windows endpoint.
 - The output result is a per-stream driver estimate, not an acoustic or end-to-end round-trip measurement.
 - Next: use native WASAPI capture-buffer QPC/device-position timestamps and render clock/padding/stream-latency information. Establish a shared QPC time base before comparing capture and render. Then validate with an independent calibrated acoustic/loopback measurement.
+
+
+## Native WASAPI diagnostic implementation
+
+Added `crates/audio-prototype/src/bin/wasapi-timing.rs` using the `wasapi` Rust crate. It opens the Windows default capture and render endpoints by default (optional endpoint indices are available), uses shared-mode polling, captures WASAPI packet timestamps and flags, samples the render audio clock/QPC and output padding, reports device periods and WASAPI stream-latency estimates, and keeps render output at digital silence. Capture buffers are held briefly in memory and discarded; no audio file is written.
+
+The diagnostic estimates the current capture-packet timestamp to next-render-presentation horizon by combining capture packet QPC timestamps with a render-clock QPC observation and output padding. These are intended to be in the same QPC time base. This remains a live pipeline estimate affected by shared-mode engine buffering and polling; it is not a calibrated acoustic round-trip or eardrum measurement. The diagnostic has been committed but has not yet been compiled or run on the user's Windows laptop.
