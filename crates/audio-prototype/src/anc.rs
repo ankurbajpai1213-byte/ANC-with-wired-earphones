@@ -60,13 +60,11 @@ impl FxLms {
         })
     }
 
-    /// Process one synchronised reference/error sample.
-    ///
-    /// The output is bounded. Non-finite input resets the adaptive state and
-    /// returns silence. A separate runtime safety supervisor is still required.
+    /// Generate one bounded control sample from the current reference.
+    /// Call this before measuring the resulting residual error.
     #[inline]
-    pub fn process(&mut self, reference: f32, error: f32) -> f32 {
-        if !reference.is_finite() || !error.is_finite() {
+    pub fn generate(&mut self, reference: f32) -> f32 {
+        if !reference.is_finite() {
             self.reset();
             return 0.0;
         }
@@ -93,6 +91,18 @@ impl FxLms {
         self.filtered_head = (self.filtered_head + self.filtered_reference_history.len() - 1)
             % self.filtered_reference_history.len();
         self.filtered_reference_history[self.filtered_head] = filtered_sample;
+        control
+    }
+
+    /// Adapt using the residual error caused by the most recently generated
+    /// control sample. The caller must account for secondary-path delay and
+    /// align the error with the corresponding filtered reference.
+    #[inline]
+    pub fn adapt(&mut self, error: f32) {
+        if !error.is_finite() {
+            self.reset();
+            return;
+        }
 
         let norm = self.filtered_reference_history.iter()
             .map(|x| x * x)
@@ -106,7 +116,15 @@ impl FxLms {
             *weight = (*weight + delta * filtered)
                 .clamp(-self.coefficient_limit, self.coefficient_limit);
         }
+    }
 
+    /// Convenience operation when the supplied error is already aligned with
+    /// this reference sample. For a physical secondary path with delay, use
+    /// generate/adapt separately and explicitly align the delayed error.
+    #[inline]
+    pub fn process(&mut self, reference: f32, error: f32) -> f32 {
+        let control = self.generate(reference);
+        self.adapt(error);
         control
     }
 
@@ -187,8 +205,9 @@ mod tests {
             seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
             let x = ((seed >> 8) as f32 / 16_777_216.0 - 0.5) * 2.0;
             let disturbance = 0.015 * x;
+            control = controller.generate(x);
             let error = disturbance + 0.5 * control;
-            control = controller.process(x, error);
+            controller.adapt(error);
             if n > 5_000 {
                 residual_energy += (error as f64).powi(2);
                 disturbance_energy += (disturbance as f64).powi(2);
