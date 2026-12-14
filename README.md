@@ -1,17 +1,21 @@
-# Software-First Adaptive Noise Reduction with an ANC Research Track
+# Wired ANC Hardware Prototype — Windows First
 
-A local-first audio application with two clearly separated capabilities: (1) software noise reduction for microphone/monitor signals, beginning with steady tonal hum, and (2) a gated research track for genuine acoustic Active Noise Cancellation (ANC). Software signal processing cannot create an acoustic barrier in a room; only correctly phased sound from a transducer can produce physical cancellation at a target location.
+A Windows-first research prototype for genuine acoustic Active Noise Cancellation (ANC), with software microphone-noise-reduction experiments kept separate. The immediate objective is a single-ear, wired, low-frequency ANC bench rig using synchronised microphone capture and headphone playback from one audio interface. Software signal processing alone cannot create an acoustic barrier in a room.
 
 > **Engineering honesty:** Software cannot guarantee ANC on every arbitrary microphone/earphone combination. ANC depends on reference-signal quality, acoustic geometry, output latency, transducer response and a characterised secondary path. A microphone near the laptop or on an inline cable is not an in-ear error microphone. The application must measure compatibility and never claim cancellation without acoustic validation.
 
 ## Product direction
 
-- First useful release: Windows microphone/monitor noise reduction, beginning with steady tonal hum.
+- Immediate next milestone: obtain suitable shared-clock ANC test hardware and validate one-ear low-frequency cancellation.
 - Distinguish microphone cleanup (processed voice/audio signal) from acoustic ANC (physical reduction in sound pressure at the ear).
 - No claim that hammer impacts, honks, random speech or broadband room noise can be cancelled by a laptop microphone and ordinary wired EarPods.
-- Keep the ANC research track gated by measured acoustic feasibility; do not make it the dependency for delivering useful software noise reduction.
+- Do not continue tuning the current laptop-microphone + open-fit EarPods setup as the ANC reference platform; its phase-sweep test produced no audible improvement.
 - Windows first; defer macOS, Linux and browser until the first Windows mode is useful and validated.
 - Local processing by default; no microphone recording or upload by default.
+
+## Next hardware milestone
+
+See [ANC Hardware Prototype Plan](docs/anc-hardware-prototype-plan.md) for the minimum interface, microphones, transducer, safe test arrangement and go/no-go criteria. Do not purchase an interface until its Windows driver, simultaneous input/output support and low-buffer operation are verified.
 
 ## Repository status
 
@@ -71,6 +75,7 @@ The second command runs the **masking diagnostic**, not ANC. Start at low system
 - `crates/audio-prototype/src/bin/wasapi-timing.rs`: Windows-only native WASAPI diagnostic. Reads capture packet QPC timestamps, render audio-clock QPC, device periods, stream-latency estimates and render padding while sending digital silence. It reports a capture-to-render pipeline horizon estimate, not calibrated acoustic latency or proof of ANC.
 - `docs/technical-spec.md`: ANC-first technical specification.
 - `docs/anc-feasibility.md`: ANC constraints and validation protocol.
+- `docs/anc-hardware-prototype-plan.md`: next hardware prototype specification and procurement gates.
 - `docs/development-plan.md`: development milestones.
 
 Core DSP is Rust. Desktop shell is planned as Tauri + React. Windows audio I/O is first; macOS Core Audio and Linux PipeWire/ALSA follow. Browser processing uses Web Audio/AudioWorklet and is not assumed to have native ANC parity.
