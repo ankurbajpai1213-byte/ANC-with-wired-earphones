@@ -40,6 +40,8 @@ struct CaptureStats {
     max_age_ms: f64,
     sum_age_ms: f64,
     age_samples: u64,
+    first_discontinuity_packet: Option<u64>,
+    first_discontinuity_qpc_hns: Option<u64>,
 }
 
 pub fn run() -> Result<()> {
@@ -192,6 +194,12 @@ pub fn run() -> Result<()> {
     let mut render_padding_sum = 0u64;
     let mut render_padding_samples = 0u64;
     let mut render_qpc_regressions = 0u64;
+    let mut render_zero_padding_observations = 0u64;
+    let mut render_below_target_observations = 0u64;
+    let mut render_empty_streak = 0u64;
+    let mut render_empty_streak_max = 0u64;
+    let mut render_empty_transitions = 0u64;
+    let mut previous_render_was_empty = false;
 
     while start.elapsed() < duration {
         // Take a render-clock/QPC and padding snapshot first. Both are sampled
@@ -209,6 +217,21 @@ pub fn run() -> Result<()> {
             render_clock_samples += 1;
         }
         let padding_at_observation = render.get_current_padding()?;
+        let render_is_empty = padding_at_observation == 0;
+        if render_is_empty {
+            render_zero_padding_observations += 1;
+            render_empty_streak += 1;
+            render_empty_streak_max = render_empty_streak_max.max(render_empty_streak);
+        } else {
+            render_empty_streak = 0;
+        }
+        if render_is_empty && !previous_render_was_empty {
+            render_empty_transitions += 1;
+        }
+        previous_render_was_empty = render_is_empty;
+        if padding_at_observation < target_padding_frames {
+            render_below_target_observations += 1;
+        }
         render_padding_min = render_padding_min.min(padding_at_observation);
         render_padding_max = render_padding_max.max(padding_at_observation);
         render_padding_sum += padding_at_observation as u64;
@@ -238,6 +261,10 @@ pub fn run() -> Result<()> {
             }
             if info.flags.data_discontinuity {
                 stats.discontinuities += 1;
+                if stats.first_discontinuity_packet.is_none() {
+                    stats.first_discontinuity_packet = Some(stats.packets);
+                    stats.first_discontinuity_qpc_hns = Some(info.timestamp);
+                }
             }
 
             // BufferInfo.timestamp is the QPC timestamp, in 100-ns units,
@@ -293,6 +320,14 @@ pub fn run() -> Result<()> {
     println!("  zero capture timestamps: {}", stats.timestamp_zero);
     println!("  timestamp-error flags: {}", stats.timestamp_errors);
     println!("  data discontinuities: {}", stats.discontinuities);
+    if let Some(packet_index) = stats.first_discontinuity_packet {
+        println!("  first discontinuity packet index: {packet_index}");
+        if let Some(qpc) = stats.first_discontinuity_qpc_hns {
+            println!("  first discontinuity packet QPC timestamp: {qpc} (100-ns units)");
+        }
+    } else {
+        println!("  first discontinuity packet: none");
+    }
     if let Some(qpc) = last_capture_qpc_hns {
         println!("  last capture packet QPC timestamp: {qpc} (100-ns units)");
     }
@@ -304,6 +339,11 @@ pub fn run() -> Result<()> {
         if render_padding_min == u32::MAX { 0 } else { render_padding_min },
         if render_padding_samples > 0 { render_padding_sum as f64 / render_padding_samples as f64 } else { 0.0 },
         render_padding_max);
+    println!("  zero-padding observations: {render_zero_padding_observations}");
+    println!("  observations below target: {render_below_target_observations}");
+    println!("  empty-queue transitions: {render_empty_transitions}");
+    println!("  longest consecutive empty observations: {render_empty_streak_max}");
+    println!("  note: zero-padding observations are polling snapshots, not confirmed hardware underrun events.");
 
     println!("\nCAPTURE-TO-RENDER HORIZON ESTIMATE");
     println!("  paired samples: {}", stats.age_samples);
@@ -320,6 +360,7 @@ pub fn run() -> Result<()> {
     println!("  This compares capture packet QPC time with a render-clock QPC observation plus current output padding.");
     println!("  It is a live pipeline horizon estimate, not a calibrated acoustic round-trip or ear-drum measurement.");
     println!("  It includes shared-mode engine buffering and polling effects; do not treat it as a direct ANC feasibility verdict.");
+    println!("  Queue-empty counters are observations at polling instants, not proof of an endpoint underrun.");
     println!("  No audio samples are written to disk; capture buffers exist only briefly in memory and are discarded.");
     println!("  Output is digital silence throughout.");
 
