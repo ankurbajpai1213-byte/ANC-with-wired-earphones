@@ -49,7 +49,7 @@ pub fn run() -> Result<()> {
     }
 
     // WASAPI COM objects are created and used on this thread.
-    initialize_mta().map_err(|error| anyhow::anyhow!("Could not initialize COM MTA: {error:?}"))?;
+    initialize_mta().ok().context("Could not initialize COM MTA")?;
 
     let enumerator = DeviceEnumerator::new().context("Could not create WASAPI device enumerator")?;
     let input_devices = enumerator.get_device_collection(Direction::Capture)?;
