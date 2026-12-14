@@ -23,7 +23,7 @@ struct Args {
     #[arg(long, default_value_t = 100.0)]
     frequency: f32,
     /// Conservative digital peak; maximum is hard-capped at 0.005.
-    #[arg(long, default_value_t = 0.002)]
+    #[arg(long, default_value_t = 0.005)]
     level: f32,
     #[arg(long, default_value_t = 2)]
     seconds_per_phase: u64,
