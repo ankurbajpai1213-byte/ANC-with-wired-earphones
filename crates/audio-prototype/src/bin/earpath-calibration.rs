@@ -8,9 +8,9 @@ use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
 
-const TONES_HZ: [f32; 6] = [60.0, 80.0, 100.0, 140.0, 180.0, 220.0];
-const TONE_SECONDS: u64 = 4;
-const OUTPUT_PEAK: f32 = 0.002;
+const TEST_HZ: f32 = 100.0;
+const STAGE_SECONDS: u64 = 3;
+const DEFAULT_OUTPUT_PEAK: f32 = 0.01;
 
 #[derive(Debug, Parser)]
 #[command(name = "earpath-calibration", about = "Low-level stepped-tone acoustic response check; not ANC")]
@@ -24,6 +24,9 @@ struct Args {
     /// List available input/output devices and exit.
     #[arg(long)]
     list_devices: bool,
+    /// Test tone peak as a fraction of digital full scale (0.001 to 0.05).
+    #[arg(long, default_value_t = DEFAULT_OUTPUT_PEAK)]
+    level: f32,
 }
 
 fn name(device: &cpal::Device) -> String {
@@ -40,6 +43,10 @@ fn find(devices: Vec<cpal::Device>, needle: &str, kind: &str) -> Result<cpal::De
 fn main() -> Result<()> {
     let args = Args::parse();
     let host = cpal::default_host();
+    if !args.level.is_finite() || !(0.001..=0.05).contains(&args.level) {
+        bail!("--level must be between 0.001 and 0.05. No stream started.");
+    }
+    let output_peak = args.level;
     if args.list_devices {
         println!("INPUTS:");
         for d in host.input_devices()? { println!("  {}", name(&d)); }
@@ -75,10 +82,10 @@ fn main() -> Result<()> {
     let running_out = Arc::clone(&running);
     let phase = Arc::new(AtomicU64::new(0));
     let phase_out = Arc::clone(&phase);
-    let sums: Arc<Vec<AtomicU64>> = Arc::new((0..TONES_HZ.len()).map(|_| AtomicU64::new(0)).collect());
-    let counts: Arc<Vec<AtomicU64>> = Arc::new((0..TONES_HZ.len()).map(|_| AtomicU64::new(0)).collect());
-    let sums_in = Arc::clone(&sums);
-    let counts_in = Arc::clone(&counts);
+    let tone_sum = Arc::new(AtomicU64::new(0));
+    let tone_count = Arc::new(AtomicU64::new(0));
+    let tone_sum_in = Arc::clone(&tone_sum);
+    let tone_count_in = Arc::clone(&tone_count);
     let baseline_sum = Arc::new(AtomicU64::new(0));
     let baseline_count = Arc::new(AtomicU64::new(0));
     let baseline_sum_in = Arc::clone(&baseline_sum);
@@ -87,8 +94,9 @@ fn main() -> Result<()> {
     println!("EARPODS ACOUSTIC RESPONSE CHECK");
     println!("Input:  {in_name} ({in_rate} Hz, {in_channels} ch)");
     println!("Output: {out_name} ({out_rate} Hz, {out_channels} ch)");
-    println!("Output peak: {OUTPUT_PEAK:.4} digital full scale (not an SPL calibration)");
-    println!("One silent baseline, then six low-level tones, {} seconds each. Output is a test signal, NOT anti-noise.", TONE_SECONDS);
+    println!("Output peak: {output_peak:.4} digital full scale (not an SPL calibration)");
+    println!("One silent baseline, then one {TEST_HZ:.0} Hz tone for {STAGE_SECONDS} seconds.");
+    println!("This is a deliberately audible signal check, NOT anti-noise. If uncomfortable, stop immediately.");
     println!("Wear EarPods normally. Hold the inline microphone near the ear, without inserting it into the ear canal.");
     println!("Set system volume low before starting. Stop with Ctrl+C if uncomfortable.");
 
@@ -97,7 +105,7 @@ fn main() -> Result<()> {
         move |data: &[f32], _| {
             if data.is_empty() || in_channels == 0 { return; }
             let index = stage_in.load(Ordering::Relaxed);
-            if index > TONES_HZ.len() { return; }
+            if index > 1 { return; }
             let mut sum = 0.0f64;
             for frame in data.chunks(in_channels) {
                 let mono = frame.iter().map(|x| *x as f64).sum::<f64>() / frame.len() as f64;
@@ -109,9 +117,8 @@ fn main() -> Result<()> {
                     baseline_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     baseline_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
                 } else {
-                    let tone_index = index - 1;
-                    sums_in[tone_index].fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    counts_in[tone_index].fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
+                    tone_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    tone_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
                 }
             }
         },
@@ -127,15 +134,15 @@ fn main() -> Result<()> {
                 return;
             }
             let index = stage_out.load(Ordering::Relaxed);
-            if index == 0 || index > TONES_HZ.len() {
+            if index == 0 || index > 1 {
                 data.fill(0.0);
                 return;
             }
-            let frequency = TONES_HZ[index - 1];
+            let frequency = TEST_HZ;
             let mut sample_phase = f64::from_bits(phase_out.load(Ordering::Relaxed));
             let increment = TAU as f64 * frequency as f64 / out_rate as f64;
             for frame in data.chunks_mut(out_channels) {
-                let value = (sample_phase.sin() as f32) * OUTPUT_PEAK;
+                let value = (sample_phase.sin() as f32) * output_peak;
                 for sample in frame.iter_mut() { *sample = value; }
                 sample_phase = (sample_phase + increment) % (TAU as f64);
             }
@@ -151,13 +158,11 @@ fn main() -> Result<()> {
     let start = Instant::now();
     stage.store(0, Ordering::Release);
     println!("Silent baseline (no generated tone)");
-    thread::sleep(Duration::from_secs(TONE_SECONDS));
-    for (i, frequency) in TONES_HZ.iter().enumerate() {
-        stage.store(i + 1, Ordering::Release);
-        println!("Tone {} Hz", frequency);
-        thread::sleep(Duration::from_secs(TONE_SECONDS));
-    }
-    stage.store(TONES_HZ.len() + 1, Ordering::Release);
+    thread::sleep(Duration::from_secs(STAGE_SECONDS));
+    stage.store(1, Ordering::Release);
+    println!("100 Hz tone now — can you hear it?");
+    thread::sleep(Duration::from_secs(STAGE_SECONDS));
+    stage.store(2, Ordering::Release);
     running.store(false, Ordering::Release);
     drop(output_stream);
     drop(input_stream);
@@ -166,21 +171,13 @@ fn main() -> Result<()> {
     let base_sum = baseline_sum.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     let base_frames = baseline_count.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     let baseline_rms = if base_frames > 0.0 { (base_sum / base_frames).sqrt() } else { 0.0 };
+    let measured_sum = tone_sum.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+    let measured_frames = tone_count.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+    let tone_rms = if measured_frames > 0.0 { (measured_sum / measured_frames).sqrt() } else { 0.0 };
     println!("Silent baseline RMS: {:.7} ({} frames)", baseline_rms, base_frames as u64);
-    for (i, frequency) in TONES_HZ.iter().enumerate() {
-        let scaled_sum = sums[i].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-        let scaled_frames = counts[i].load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-        if scaled_frames > 0.0 {
-            let rms = (scaled_sum / scaled_frames).sqrt();
-            let excess_power = (rms * rms - baseline_rms * baseline_rms).max(0.0).sqrt();
-            println!("{:>3} Hz: total RMS {:.7} | baseline-adjusted RMS {:.7} ({} frames)",
-                frequency, rms, excess_power, scaled_frames as u64);
-        } else {
-            println!("{:>3} Hz: no input samples collected", frequency);
-        }
-    }
+    println!("100 Hz stage total RMS: {:.7} ({} frames)", tone_rms, measured_frames as u64);
     println!("\nElapsed: {:.1}s", start.elapsed().as_secs_f64());
-    println!("Interpretation: relative response only. This does not estimate phase, calibrated SPL, a complete secondary-path FIR, or ANC performance.");
+    println!("Interpretation: first verify audibility. RMS is broadband and does not isolate the 100 Hz component or estimate phase/ANC performance.");
     println!("The inline microphone is outside the ear canal; results depend strongly on how it is held.");
     Ok(())
 }
