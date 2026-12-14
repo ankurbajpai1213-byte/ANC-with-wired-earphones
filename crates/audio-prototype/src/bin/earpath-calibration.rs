@@ -114,7 +114,15 @@ fn main() -> Result<()> {
             move |data: &[f32], _| {
                 if data.is_empty() || in_channels == 0 { return; }
                 let index = stage_in.load(Ordering::Relaxed);
-                if index > 1 { return; }
+                if index > 1 {
+                    if active_stage == 1 && stage_samples > 0 {
+                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
+                            / stage_samples as f64;
+                        tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    }
+                    active_stage = index;
+                    return;
+                }
 
                 if index != active_stage {
                     if active_stage == 0 && stage_samples > 0 {
