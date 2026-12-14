@@ -10,3 +10,6 @@ description = "Local microphone monitor and conservative brown-noise masking pro
 anyhow = "1"
 clap = { version = "4", features = ["derive"] }
 cpal = "0.15"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+wasapi = "0.28"
