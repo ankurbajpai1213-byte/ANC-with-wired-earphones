@@ -95,10 +95,12 @@ pub fn run() -> Result<()> {
     let (render_default_period, render_min_period) =
         render.get_device_period().context("Could not read render device period")?;
 
-    // Shared polling mode preserves compatibility with ordinary USB audio endpoints.
-    // A 20 ms-or-larger buffer is intentional for this diagnostic, not an ANC latency target.
-    let capture_buffer_hns = (capture_default_period * 4).max(200_000);
-    let render_buffer_hns = (render_default_period * 4).max(200_000);
+    // Request one engine default period in shared mode. The previous four-period
+    // request produced 40 ms endpoint buffers on this laptop and dominated the
+    // render queue. A one-period request is the lowest conservative shared-mode
+    // baseline; Windows or the driver may still round it up.
+    let capture_buffer_hns = capture_default_period.max(capture_min_period);
+    let render_buffer_hns = render_default_period.max(render_min_period);
 
     capture.initialize_client(
         &capture_format,
@@ -150,6 +152,8 @@ pub fn run() -> Result<()> {
         println!("  WASAPI stream latency estimate: {:.3} ms", latency as f64 / 10_000.0);
     }
     println!("Render clock frequency: {render_clock_frequency}");
+    println!("Requested shared buffer duration capture/render: {:.3} / {:.3} ms",
+        capture_buffer_hns as f64 / 10_000.0, render_buffer_hns as f64 / 10_000.0);
     println!("Duration: {} seconds", args.seconds);
     println!("Output mode: digital silence only; no test tone, anti-noise, or file recording.");
 
