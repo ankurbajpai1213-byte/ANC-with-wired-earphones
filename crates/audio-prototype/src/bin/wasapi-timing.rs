@@ -1,3 +1,5 @@
+#[cfg(target_os = "windows")]
+mod windows_impl {
 use anyhow::{bail, Context, Result};
 use clap::Parser;
 use std::time::{Duration, Instant};
@@ -40,7 +42,7 @@ struct CaptureStats {
     age_samples: u64,
 }
 
-fn main() -> Result<()> {
+pub fn run() -> Result<()> {
     let args = Args::parse();
     if !(5..=120).contains(&args.seconds) {
         bail!("--seconds must be between 5 and 120.");
@@ -309,4 +311,15 @@ fn main() -> Result<()> {
     println!("  Output is digital silence throughout.");
 
     Ok(())
+}
+}
+
+#[cfg(target_os = "windows")]
+fn main() -> anyhow::Result<()> {
+    windows_impl::run()
+}
+
+#[cfg(not(target_os = "windows"))]
+fn main() {
+    eprintln!("wasapi-timing is available only on Windows.");
 }
