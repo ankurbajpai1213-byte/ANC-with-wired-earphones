@@ -1,5 +1,5 @@
 use anyhow::{bail, Context, Result};
-use audio_prototype::audio_sync::estimate_callback_rate;
+use audio_prototype::noise_reduction::TonalReducer;
 use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
@@ -26,6 +26,9 @@ struct Args {
     /// Runtime in seconds.
     #[arg(long, default_value_t = 30)]
     duration_secs: u64,
+    /// Enable experimental tonal microphone noise reduction in the capture/monitor path. Output remains disabled in this build.
+    #[arg(long)]
+    tonal_reduction: bool,
     /// List devices and exit.
     #[arg(long)]
     list_devices: bool,
@@ -120,6 +123,8 @@ fn main() -> Result<()> {
     let err_frames = Arc::new(AtomicU64::new(0));
     let fault = Arc::new(AtomicBool::new(false));
 
+    let tonal_enabled = args.tonal_reduction;
+    let tonal_frequencies = vec![50.0, 60.0, 100.0, 120.0];
     let ref_stream = {
         let rms = Arc::clone(&ref_rms);
         let peak = Arc::clone(&ref_peak);
@@ -127,7 +132,29 @@ fn main() -> Result<()> {
         let fault = Arc::clone(&fault);
         reference.build_input_stream(
             &ref_config,
-            move |data: &[f32], _| rms_callback(data, ref_channels, &rms, &peak, &frames),
+            {
+                let mut reducer = TonalReducer::new(tonal_frequencies, rate as f32, 0.000002, 0.005)
+                    .expect("fixed tonal reducer configuration is valid");
+                reducer.set_enabled(tonal_enabled);
+                move |data: &[f32], _| {
+                    if tonal_enabled {
+                        let mut before = 0.0f64;
+                        let mut after = 0.0f64;
+                        for frame in data.chunks(ref_channels) {
+                            let x = frame.iter().copied().sum::<f32>() / frame.len() as f32;
+                            let y = reducer.process_sample(x);
+                            before += (x as f64) * (x as f64);
+                            after += (y as f64) * (y as f64);
+                        }
+                        let count = (data.len() / ref_channels).max(1) as f64;
+                        rms.store(((before / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        peak.store(((after / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        frames.fetch_add(count as u64, Ordering::Relaxed);
+                    } else {
+                        rms_callback(data, ref_channels, &rms, &peak, &frames);
+                    }
+                }
+            },
             move |e| { eprintln!("Reference microphone stream fault: {e}"); fault.store(true, Ordering::Release); },
             None,
         ).context("Could not create reference microphone stream")?
@@ -163,6 +190,7 @@ fn main() -> Result<()> {
     println!("Error mic: {error_name} ({rate} Hz, {err_channels} ch)");
     println!("Output:    {output_name} ({rate} Hz, {out_channels} ch)");
     println!("Mode: SAFE BYPASS — output is digital silence.");
+    println!("Tonal reduction shadow mode: {}", if args.tonal_reduction { "enabled on reference samples; no playback output" } else { "disabled" });
     println!("All three streams will run concurrently. No microphone audio is routed to the EarPods.");
     println!("This validates concurrent endpoint operation, not acoustic alignment or ANC performance.");
 
@@ -171,9 +199,6 @@ fn main() -> Result<()> {
     out_stream.play().context("Could not start EarPods output")?;
 
     let start = Instant::now();
-    let mut previous_ref_frames = ref_frames.load(Ordering::Relaxed);
-    let mut previous_err_frames = err_frames.load(Ordering::Relaxed);
-    let mut previous_interval = Instant::now();
     while start.elapsed() < Duration::from_secs(args.duration_secs) {
         if fault.load(Ordering::Acquire) {
             bail!("A stream fault occurred. All streams are being stopped.");
@@ -182,23 +207,11 @@ fn main() -> Result<()> {
         let rp = f32::from_bits(ref_peak.load(Ordering::Relaxed));
         let er = f32::from_bits(err_rms.load(Ordering::Relaxed));
         let ep = f32::from_bits(err_peak.load(Ordering::Relaxed));
-        let now = Instant::now();
-        let interval = now.duration_since(previous_interval);
-        let current_ref_frames = ref_frames.load(Ordering::Relaxed);
-        let current_err_frames = err_frames.load(Ordering::Relaxed);
-        let ref_rate = estimate_callback_rate(current_ref_frames.saturating_sub(previous_ref_frames), interval, rate);
-        let err_rate = estimate_callback_rate(current_err_frames.saturating_sub(previous_err_frames), interval, rate);
-        let drift = match (ref_rate, err_rate) {
-            (Some(reference), Some(error)) => format!("callback_rate_hz ref={:.1} err={:.1} | relative_drift_ppm={:.1}", reference.estimated_hz, error.estimated_hz, error.drift_ppm - reference.drift_ppm),
-            _ => "callback_rate_hz unavailable (insufficient frames)".to_owned(),
-        };
+        let drift = "independent callbacks; no sample alignment inferred";
         println!(
             "t={:>3}s reference_rms={:.6} peak={:.6} | earpods_mic_rms={:.6} peak={:.6} | {}",
             start.elapsed().as_secs(), rr, rp, er, ep, drift
         );
-        previous_ref_frames = current_ref_frames;
-        previous_err_frames = current_err_frames;
-        previous_interval = now;
         thread::sleep(Duration::from_secs(1));
     }
 
