@@ -90,14 +90,10 @@ fn main() -> Result<()> {
     let baseline_count = Arc::new(AtomicU64::new(0));
     let baseline_sum_in = Arc::clone(&baseline_sum);
     let baseline_count_in = Arc::clone(&baseline_count);
-    let baseline_i = Arc::new(AtomicU64::new(0));
-    let baseline_q = Arc::new(AtomicU64::new(0));
-    let tone_i = Arc::new(AtomicU64::new(0));
-    let tone_q = Arc::new(AtomicU64::new(0));
-    let baseline_i_in = Arc::clone(&baseline_i);
-    let baseline_q_in = Arc::clone(&baseline_q);
-    let tone_i_in = Arc::clone(&tone_i);
-    let tone_q_in = Arc::clone(&tone_q);
+    let baseline_bin = Arc::new(AtomicU64::new(0));
+    let tone_bin = Arc::new(AtomicU64::new(0));
+    let baseline_bin_in = Arc::clone(&baseline_bin);
+    let tone_bin_in = Arc::clone(&tone_bin);
 
     println!("EARPODS ACOUSTIC RESPONSE CHECK");
     println!("Input:  {in_name} ({in_rate} Hz, {in_channels} ch)");
@@ -111,35 +107,38 @@ fn main() -> Result<()> {
     let input_stream = input.build_input_stream(
         &in_config,
         {
-        let mut sample_index: u64 = 0;
+        let mut active_stage = usize::MAX;
+        let mut stage_samples: u64 = 0;
+        let mut stage_i = 0.0f64;
+        let mut stage_q = 0.0f64;
         move |data: &[f32], _| {
             if data.is_empty() || in_channels == 0 { return; }
             let index = stage_in.load(Ordering::Relaxed);
             if index > 1 { return; }
-            let mut sum = 0.0f64;
-            let mut in_phase = 0.0f64;
-            let mut quadrature = 0.0f64;
-            for frame in data.chunks(in_channels) {
-                let mono = frame.iter().map(|x| *x as f64).sum::<f64>() / frame.len() as f64;
-                sum += mono * mono;
-                let angle = std::f64::consts::TAU * TEST_HZ as f64
-                    * sample_index as f64 / in_rate as f64;
-                in_phase += mono * angle.cos();
-                quadrature += mono * angle.sin();
-                sample_index += 1;
+            if index != active_stage {
+                if active_stage == 0 && stage_samples > 0 {
+                    let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt() / stage_samples as f64;
+                    baseline_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                } else if active_stage == 1 && stage_samples > 0 {
+                    let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt() / stage_samples as f64;
+                    tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                }
+                active_stage = index;
+                stage_samples = 0;
+                stage_i = 0.0;
+                stage_q = 0.0;
             }
+            let mut sum = 0.0f64;
             let frames = data.len() / in_channels;
             if frames > 0 {
                 if index == 0 {
                     baseline_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     baseline_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
-                    baseline_i_in.fetch_add((in_phase.abs() * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    baseline_q_in.fetch_add((quadrature.abs() * 1_000_000_000.0) as u64, Ordering::Relaxed);
+
                 } else {
                     tone_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     tone_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
-                    tone_i_in.fetch_add((in_phase.abs() * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    tone_q_in.fetch_add((quadrature.abs() * 1_000_000_000.0) as u64, Ordering::Relaxed);
+
                 }
             }
         }
@@ -196,12 +195,8 @@ fn main() -> Result<()> {
     let measured_sum = tone_sum.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     let measured_frames = tone_count.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     let tone_rms = if measured_frames > 0.0 { (measured_sum / measured_frames).sqrt() } else { 0.0 };
-    let bi = baseline_i.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let bq = baseline_q.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let ti = tone_i.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let tq = tone_q.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
-    let baseline_bin = if base_frames > 0.0 { 2.0 * (bi * bi + bq * bq).sqrt() / base_frames } else { 0.0 };
-    let tone_bin = if measured_frames > 0.0 { 2.0 * (ti * ti + tq * tq).sqrt() / measured_frames } else { 0.0 };
+    let baseline_bin = baseline_bin.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
+    let tone_bin = tone_bin.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     println!("Silent baseline broadband RMS: {:.7} ({} frames)", baseline_rms, base_frames as u64);
     println!("100 Hz stage broadband RMS: {:.7} ({} frames)", tone_rms, measured_frames as u64);
     println!("100 Hz lock-in magnitude — baseline: {:.7}, tone stage: {:.7}", baseline_bin, tone_bin);
