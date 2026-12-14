@@ -149,8 +149,8 @@ mod windows_impl {
             }
             stats.packets += 1;
             stats.frames += frames as u64;
-            stats.discontinuities += u64::from(info.flags.data_discontinuity);
-            stats.timestamp_errors += u64::from(info.flags.timestamp_error);
+            stats.discontinuities += if info.flags.data_discontinuity { 1 } else { 0 };
+            stats.timestamp_errors += if info.flags.timestamp_error { 1 } else { 0 };
             let used_bytes = frames as usize * block_align;
             accumulate_samples(stats, &packet[..used_bytes], sample_type, bits)?;
         }
