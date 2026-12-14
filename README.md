@@ -1,30 +1,29 @@
-# Software-First Active Noise Cancellation
+# Software-First Adaptive Noise Reduction with an ANC Research Track
 
-A local-first, cross-platform application whose **primary objective is genuine acoustic Active Noise Cancellation (ANC)** using ordinary microphones and existing wired, USB or Bluetooth earphones wherever the hardware can support it. Sound masking is a secondary fallback, not the product objective.
+A local-first audio application with two clearly separated capabilities: (1) software noise reduction for microphone/monitor signals, beginning with steady tonal hum, and (2) a gated research track for genuine acoustic Active Noise Cancellation (ANC). Software signal processing cannot create an acoustic barrier in a room; only correctly phased sound from a transducer can produce physical cancellation at a target location.
 
 > **Engineering honesty:** Software cannot guarantee ANC on every arbitrary microphone/earphone combination. ANC depends on reference-signal quality, acoustic geometry, output latency, transducer response and a characterised secondary path. A microphone near the laptop or on an inline cable is not an in-ear error microphone. The application must measure compatibility and never claim cancellation without acoustic validation.
 
 ## Product direction
 
-- Windows desktop first; macOS and Linux follow.
-- Browser companion later, with clearly stated browser audio-routing and latency limits.
-- No proprietary headphones or mandatory customer hardware.
-- ANC-first research and implementation; adaptive masking only when ANC is unavailable or ineffective.
+- First useful release: Windows microphone/monitor noise reduction, beginning with steady tonal hum.
+- Distinguish microphone cleanup (processed voice/audio signal) from acoustic ANC (physical reduction in sound pressure at the ear).
+- No claim that hammer impacts, honks, random speech or broadband room noise can be cancelled by a laptop microphone and ordinary wired EarPods.
+- Keep the ANC research track gated by measured acoustic feasibility; do not make it the dependency for delivering useful software noise reduction.
+- Windows first; defer macOS, Linux and browser until the first Windows mode is useful and validated.
 - Local processing by default; no microphone recording or upload by default.
 
 ## Repository status
 
-Initial Rust audio I/O and masking harness exists. It is a diagnostic foundation only; it does **not** implement ANC.
+The repository contains Rust audio I/O diagnostics, a synthetic FxLMS research core, and an experimental adaptive tonal-reduction DSP module. The tonal module is not yet a finished user-facing noise reducer and has not been validated with listening tests. The ANC runtime still deliberately outputs digital silence.
 
 ## Current development priorities
 
-1. Enumerate devices, formats, sample rates and channel layouts.
-2. Measure capture-to-playback latency and stream stability.
-3. Characterise the reference microphone and output acoustic path.
-4. Build a controlled, bounded feedforward FxLMS research prototype.
-5. Validate sound-pressure reduction at/near the listener's ear using independent measurement equipment.
-6. Add feedback/hybrid ANC only where a suitable error microphone is available.
-7. Retain masking as an explicitly labelled fallback.
+1. Turn the tonal-reduction DSP into a selectable live microphone-monitor / communications processing mode with bypass and conservative controls.
+2. Add broadband noise reduction only where it improves intelligibility without damaging speech quality.
+3. Verify the processed signal with recorded/synthetic test fixtures and controlled listening comparisons.
+4. Keep physical ANC as a separate feasibility track: common-clock sample capture, reference coherence, measured secondary path and independent ear-position validation.
+5. Do not run FxLMS against unsynchronised streams or an unmeasured secondary path.
 
 ## Quick start
 
@@ -61,7 +60,8 @@ The second command runs the **masking diagnostic**, not ANC. Start at low system
 - `crates/audio-prototype/src/bin/duplex-check.rs`: opens a selected input stream and output stream simultaneously, captures input statistics, and sends digital silence to the output. It checks stream operation and callback cadence only.
 - `crates/audio-prototype/src/bin/duplex-engine.rs`: fail-safe two-stream engine skeleton with input/output name selection, stream-fault shutdown and digital-silence output. It does not route microphone audio or generate anti-noise.
 - `crates/audio-prototype/src/bin/anc-engine.rs`: three-stream runtime foundation for a separate reference microphone, EarPods inline error microphone and EarPods output. It runs all endpoints concurrently, reports independent input levels, stops on stream faults and keeps output silent. It does not yet synchronise samples, estimate the secondary path or generate anti-noise.
-- `crates/audio-prototype/src/anc.rs`: bounded FxLMS DSP core with allocation-free sample/block processing, circular histories, output/coefficient limits, non-finite-input reset and deterministic synthetic convergence tests. It is not connected to live audio; caller-supplied sample synchronisation and a measured secondary-path model remain mandatory.
+- `crates/audio-prototype/src/anc.rs`: bounded FxLMS research core with synthetic convergence tests. It is not connected to live audio; caller-supplied sample synchronisation and a measured secondary-path model remain mandatory.
+- `crates/audio-prototype/src/noise_reduction.rs`: experimental causal tonal component estimator/subtractor for a microphone signal. This is software signal cleanup, not acoustic ANC, and still needs robust quality evaluation before user-facing release.
 - `crates/audio-prototype/src/audio_sync.rs`: host-monotonic-clock callback-cadence estimator with drift reporting and regression tests. It characterises callback delivery rate only; CPAL callback-arrival timing is not a sample-accurate capture timestamp and is not yet used to align audio.
 - `crates/audio-prototype/src/bin/earpath-calibration.rs`: low-level six-tone EarPods output/inline-microphone response check. It reports relative microphone RMS only; it does not estimate phase, a full secondary-path model, calibrated SPL or ANC performance.
 - `crates/audio-prototype/src/bin/stream-timestamps.rs`: reports CPAL per-stream input capture-to-callback and output callback-to-playback timestamp intervals while outputting digital silence. These are not an end-to-end round-trip or acoustic latency measurement.
