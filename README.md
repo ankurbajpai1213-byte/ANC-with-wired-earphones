@@ -1,62 +1,60 @@
-# Universal Noise Reduction
+# Software-First Active Noise Cancellation
 
-A local-first, cross-platform audio application exploring the best practical noise-reduction experience with ordinary microphones and earphones.
+A local-first, cross-platform application whose **primary objective is genuine acoustic Active Noise Cancellation (ANC)** using ordinary microphones and existing wired, USB or Bluetooth earphones wherever the hardware can support it. Sound masking is a secondary fallback, not the product objective.
 
-> **Important:** The first prototype is an ambient sound-masking experiment, not active noise cancellation (ANC). Playing inverse audio from a microphone near a laptop or mouth does not reliably cancel sound at the listener's eardrum. Genuine ANC requires a suitable reference signal, a characterised acoustic path, sufficiently low latency, and usually an error microphone near the ear.
+> **Engineering honesty:** Software cannot guarantee ANC on every arbitrary microphone/earphone combination. ANC depends on reference-signal quality, acoustic geometry, output latency, transducer response and a characterised secondary path. A microphone near the laptop or on an inline cable is not an in-ear error microphone. The application must measure compatibility and never claim cancellation without acoustic validation.
 
 ## Product direction
 
-- **Windows first**, followed by macOS and Linux.
-- Desktop application first; browser companion later.
-- No proprietary headphones or mandatory external microphone.
-- Reliable sound masking and environmental analysis as the baseline.
-- Experimental ANC only on hardware configurations that pass acoustic validation.
+- Windows desktop first; macOS and Linux follow.
+- Browser companion later, with clearly stated browser audio-routing and latency limits.
+- No proprietary headphones or mandatory customer hardware.
+- ANC-first research and implementation; adaptive masking only when ANC is unavailable or ineffective.
+- Local processing by default; no microphone recording or upload by default.
 
 ## Repository status
 
-This repository is at the initial engineering-prototype stage.
+Initial Rust audio I/O and masking harness exists. It is a diagnostic foundation only; it does **not** implement ANC.
 
-### Current milestone
+## Current development priorities
 
-The first executable prototype is a Rust command-line audio test harness that:
-- lists available audio devices;
-- captures microphone input and reports its RMS level;
-- plays low-level brown-noise masking through the selected default output;
-- keeps capture and playback separate from any ANC claims.
+1. Enumerate devices, formats, sample rates and channel layouts.
+2. Measure capture-to-playback latency and stream stability.
+3. Characterise the reference microphone and output acoustic path.
+4. Build a controlled, bounded feedforward FxLMS research prototype.
+5. Validate sound-pressure reduction at/near the listener's ear using independent measurement equipment.
+6. Add feedback/hybrid ANC only where a suitable error microphone is available.
+7. Retain masking as an explicitly labelled fallback.
 
 ## Quick start
 
-Prerequisites:
-- Rust toolchain (stable)
-- A microphone and an audio output device
-- On Windows, the standard Windows audio stack and device drivers
-
-Run:
+Prerequisites: stable Rust toolchain, a microphone and an audio output device.
 
 ```powershell
 cargo run -p audio-prototype -- --list-devices
-cargo run -p audio-prototype -- --level 0.015
+cargo run -p audio-prototype -- --level 0.01
 ```
 
-Start at a low listening volume. The application limits its digital output level, but actual sound pressure depends on the operating system, device and earphones. Stop immediately if the sound is uncomfortable.
-
-The first prototype currently expects the default input and output devices to expose 32-bit floating-point audio streams. Device-format support will be expanded after the first hardware test.
+The second command runs the **masking diagnostic**, not ANC. Start at low system volume. The digital output ceiling is not a calibrated SPL limit.
 
 ## Architecture
 
-- `crates/audio-prototype`: initial Rust audio capture/playback experiment.
-- `docs/technical-spec.md`: product and engineering specification.
-- `docs/anc-feasibility.md`: ANC constraints, test method and go/no-go criteria.
+- `crates/audio-prototype`: current diagnostic capture/playback and masking experiment.
+- `docs/technical-spec.md`: ANC-first technical specification.
+- `docs/anc-feasibility.md`: ANC constraints and validation protocol.
+- `docs/development-plan.md`: development milestones.
 
-The long-term architecture separates platform audio I/O, noise analysis, masking, experimental ANC, calibration and safety control. The desktop and browser interfaces will consume different platform adapters; the browser cannot access arbitrary system audio and will not be represented as equivalent to the native application.
+Core DSP is Rust. Desktop shell is planned as Tauri + React. Windows audio I/O is first; macOS Core Audio and Linux PipeWire/ALSA follow. Browser processing uses Web Audio/AudioWorklet and is not assumed to have native ANC parity.
 
 ## Safety and privacy
 
-- Microphone audio is processed locally and is not recorded or uploaded by this prototype.
-- No ANC algorithm is enabled in this prototype.
-- Never route an unvalidated anti-noise signal into headphones.
-- Use conservative output levels and retain an immediate stop/bypass path.
+- Never send an arbitrary inverted microphone waveform to headphones.
+- ANC remains disabled until the device path is measured and the controller is bounded and validated.
+- Immediate mute/bypass is mandatory.
+- Disable ANC on clipping, underruns, device changes, lost reference signal or instability.
+- No recording retention or cloud audio upload by default.
+- No medical or hearing-protection claims.
 
-## Development status
+## Validation standard
 
-See the repository issues and milestone documentation for the next steps. Acoustic performance must be measured at the listening position; a lower microphone RMS reading elsewhere is not proof of ANC.
+ANC success means repeatable, frequency-dependent acoustic reduction measured at/near the listening position under controlled, documented conditions—not merely a changed microphone RMS value elsewhere.
