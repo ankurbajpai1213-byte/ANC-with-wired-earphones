@@ -2,3 +2,5 @@
 
 pub mod anc;
 pub mod audio_sync;
+
+pub mod noise_reduction;
