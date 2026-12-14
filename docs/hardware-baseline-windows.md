@@ -84,3 +84,14 @@ Both tests ran for 30 seconds with digital silence sent to the EarPods output. N
 - Callback intervals are scheduling observations, not device or acoustic latency.
 - RMS values from different microphone endpoints must not be compared as sensitivity measurements without gain calibration.
 - Next: collect CPAL per-stream capture and playback timestamps, then perform a calibrated loopback/impulse measurement. No ANC feasibility conclusion follows from silent stream stability alone.
+
+
+## CPAL stream timestamp experiment — 2026-12-14
+
+Command: `cargo run -p audio-prototype --bin stream-timestamps -- --input 1 --output 1 --seconds 30`
+
+- Input: headset/EarPods, 48 kHz, stereo; 2,999 timestamp samples; all 2,999 capture-to-callback differences unavailable (the diagnostic reports them as zero/equal); 0 stream errors.
+- Output: headset/EarPods, 48 kHz, stereo; 3,002 timestamp samples; callback-to-playback estimate min/mean/max 10.000 / 10.004 / 22.000 ms; 0 zero/equal intervals; 0 stream errors.
+- The input result is not zero capture latency. CPAL's input timestamp pair did not yield a usable duration on this Windows endpoint.
+- The output result is a per-stream driver estimate, not an acoustic or end-to-end round-trip measurement.
+- Next: use native WASAPI capture-buffer QPC/device-position timestamps and render clock/padding/stream-latency information. Establish a shared QPC time base before comparing capture and render. Then validate with an independent calibrated acoustic/loopback measurement.
