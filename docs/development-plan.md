@@ -43,8 +43,9 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 **Exit gate:** A repeatable secondary-path estimate for a named hardware/geometry configuration.
 
 ## Sprint 3 — feedforward FxLMS laboratory prototype
-- [ ] Implement FxLMS offline against recorded test signals.
-- [ ] Unit-test convergence, coefficient bounds and failure cases.
+- [x] Implement bounded FxLMS sample/block processing with preallocated circular histories, output/coefficient bounds and fail-closed non-finite handling.
+- [x] Add deterministic synthetic convergence, output-bound and invalid-block regression tests (execution on Windows still pending).
+- [ ] Validate the Rust test suite on Windows before integrating the controller with live streams.
 - [ ] Move to a bounded real-time harness only after offline tests pass.
 - [ ] Start with predictable low-frequency noise and fixed geometry.
 - [ ] Implement immediate bypass and automatic disable on instability.
