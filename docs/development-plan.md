@@ -9,6 +9,8 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [ ] Measure capture-to-playback latency using a repeatable loopback/impulse method.
 - [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
 - [ ] Test laptop microphone and inline earphone microphone separately.
+- [ ] Run the two-microphone correlation diagnostic with a steady external noise source.
+- [ ] Record whether the microphones observe correlated environmental sound and the approximate relative lag.
 - [ ] Keep masking test available only as a diagnostic/fallback.
 
 **Exit gate:** Stable, measurable, selectable full-duplex audio path with documented latency.
