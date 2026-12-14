@@ -143,7 +143,7 @@ fn main() -> Result<()> {
     println!("Microphone A: {a_name} ({a_rate} Hz)");
     println!("Microphone B: {b_name} ({b_rate} Hz)");
     println!("Capture duration: {} seconds", args.seconds);
-    println!("During capture, keep both microphones and the noise source stationary. Play steady, moderate background noise from a separate speaker; do not use headphones at high volume.", args.seconds);
+    println!("During capture, keep both microphones and the noise source stationary. Play steady, moderate background noise from a separate speaker; do not use headphones at high volume.");
 
     a_stream.play().context("Could not start microphone A")?;
     b_stream.play().context("Could not start microphone B")?;
