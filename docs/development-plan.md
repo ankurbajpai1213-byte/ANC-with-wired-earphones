@@ -9,6 +9,7 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [ ] Measure capture-to-playback latency using a repeatable loopback/impulse method.
 - [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
 - [ ] Test laptop microphone and inline earphone microphone separately.
+- [ ] Inventory output devices and supported sample formats/rates/channels before full-duplex latency tests.
 - [ ] Run the timestamp-aligned loudness-envelope diagnostic with real-world variable audio (e.g. movie dialogue/music).
 - [ ] Record envelope correlation and approximate callback-time offset, noting this is not sample-accurate synchronisation.
 - [ ] Run the in-memory low-frequency waveform comparison and check whether correlation/lag remain consistent across early, middle and late windows.
