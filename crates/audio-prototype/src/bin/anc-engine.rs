@@ -1,4 +1,5 @@
 use anyhow::{bail, Context, Result};
+use audio_prototype::audio_sync::estimate_callback_rate;
 use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
@@ -170,6 +171,9 @@ fn main() -> Result<()> {
     out_stream.play().context("Could not start EarPods output")?;
 
     let start = Instant::now();
+    let mut previous_ref_frames = ref_frames.load(Ordering::Relaxed);
+    let mut previous_err_frames = err_frames.load(Ordering::Relaxed);
+    let mut previous_interval = Instant::now();
     while start.elapsed() < Duration::from_secs(args.duration_secs) {
         if fault.load(Ordering::Acquire) {
             bail!("A stream fault occurred. All streams are being stopped.");
@@ -178,10 +182,23 @@ fn main() -> Result<()> {
         let rp = f32::from_bits(ref_peak.load(Ordering::Relaxed));
         let er = f32::from_bits(err_rms.load(Ordering::Relaxed));
         let ep = f32::from_bits(err_peak.load(Ordering::Relaxed));
+        let now = Instant::now();
+        let interval = now.duration_since(previous_interval);
+        let current_ref_frames = ref_frames.load(Ordering::Relaxed);
+        let current_err_frames = err_frames.load(Ordering::Relaxed);
+        let ref_rate = estimate_callback_rate(current_ref_frames.saturating_sub(previous_ref_frames), interval, rate);
+        let err_rate = estimate_callback_rate(current_err_frames.saturating_sub(previous_err_frames), interval, rate);
+        let drift = match (ref_rate, err_rate) {
+            (Some(reference), Some(error)) => format!("callback_rate_hz ref={:.1} err={:.1} | relative_drift_ppm={:.1}", reference.estimated_hz, error.estimated_hz, error.drift_ppm - reference.drift_ppm),
+            _ => "callback_rate_hz unavailable (insufficient frames)".to_owned(),
+        };
         println!(
-            "t={:>3}s reference_rms={:.6} peak={:.6} | earpods_mic_rms={:.6} peak={:.6}",
-            start.elapsed().as_secs(), rr, rp, er, ep
+            "t={:>3}s reference_rms={:.6} peak={:.6} | earpods_mic_rms={:.6} peak={:.6} | {}",
+            start.elapsed().as_secs(), rr, rp, er, ep, drift
         );
+        previous_ref_frames = current_ref_frames;
+        previous_err_frames = current_err_frames;
+        previous_interval = now;
         thread::sleep(Duration::from_secs(1));
     }
 
