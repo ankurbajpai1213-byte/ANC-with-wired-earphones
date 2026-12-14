@@ -8,8 +8,9 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [ ] Add explicit device selection rather than relying only on defaults.
 - [x] Run the silent full-duplex stream check for laptop microphone + EarPods output; 30 s, zero reported stream errors.
 - [x] Run the silent full-duplex stream check for EarPods microphone + EarPods output; 30 s, zero reported stream errors.
-- [ ] Collect CPAL per-stream capture-to-callback and callback-to-playback timestamp intervals; do not subtract separate stream clocks without verification.
-- [ ] Measure capture-to-playback latency using a repeatable calibrated loopback/impulse method; per-stream timestamps and callback cadence are not round-trip latency.
+- [x] Probe CPAL per-stream timestamps: output playback estimate available (10.004 ms mean); input capture-to-callback difference unavailable on the tested Windows headset endpoint (all 2,999 intervals unavailable). This is not zero capture latency.
+- [ ] Implement native WASAPI capture-buffer QPC/device-position and render-clock/padding/stream-latency diagnostics; establish shared QPC timing before calculating capture-to-render estimates.
+- [ ] Measure end-to-end acoustic latency using a repeatable calibrated loopback/impulse method; native per-stream estimates and callback cadence alone are not acoustic round-trip latency.
 - [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
 - [ ] Test laptop microphone and inline earphone microphone separately.
 - [ ] Inventory output devices and supported sample formats/rates/channels before full-duplex latency tests.
