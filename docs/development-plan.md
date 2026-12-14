@@ -11,6 +11,8 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [ ] Test laptop microphone and inline earphone microphone separately.
 - [ ] Run the timestamp-aligned loudness-envelope diagnostic with real-world variable audio (e.g. movie dialogue/music).
 - [ ] Record envelope correlation and approximate callback-time offset, noting this is not sample-accurate synchronisation.
+- [ ] Run the in-memory low-frequency waveform comparison and check whether correlation/lag remain consistent across early, middle and late windows.
+- [ ] Treat callback-arrival alignment as approximate; do not infer sample-accurate synchronisation or ANC lead time.
 - [ ] Keep masking test available only as a diagnostic/fallback.
 
 **Exit gate:** Stable, measurable, selectable full-duplex audio path with documented latency.
