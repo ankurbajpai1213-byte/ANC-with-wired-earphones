@@ -35,6 +35,7 @@ cargo run -p audio-prototype -- --list-devices
 cargo run -p audio-prototype -- --level 0.01
 cargo run -p audio-prototype --bin mic-envelope -- --list-devices
 cargo run -p audio-prototype --bin mic-envelope -- --input-a 0 --input-b 1 --seconds 30
+cargo run -p audio-prototype --bin mic-waveform -- --input-a 0 --input-b 1 --seconds 15
 ```
 
 The second command runs the **masking diagnostic**, not ANC. Start at low system volume. The digital output ceiling is not a calibrated SPL limit.
@@ -43,7 +44,8 @@ The second command runs the **masking diagnostic**, not ANC. Start at low system
 
 - `crates/audio-prototype`: current diagnostic capture/playback and masking experiment.
 - `crates/audio-prototype/src/bin/mic-correlation.rs`: initial raw-sample correlation experiment; its independently started streams are not sample-synchronised.
-- `crates/audio-prototype/src/bin/mic-envelope.rs`: newer callback-timestamped loudness-envelope comparison. It stores only RMS windows in memory, not raw audio. Its timestamps are approximate and it is not an ANC controller.
+- `crates/audio-prototype/src/bin/mic-envelope.rs`: callback-time loudness-envelope comparison.
+- `crates/audio-prototype/src/bin/mic-waveform.rs`: short in-memory capture comparing low-frequency waveform structure in early, middle and late windows. Raw samples are not written to disk. Callback timing remains approximate; this is not full-band coherence or an ANC controller.
 - `docs/technical-spec.md`: ANC-first technical specification.
 - `docs/anc-feasibility.md`: ANC constraints and validation protocol.
 - `docs/development-plan.md`: development milestones.
