@@ -90,9 +90,10 @@ fn main() -> Result<()> {
         move |data: &[f32], info| {
             if in_channels == 0 || data.is_empty() { return; }
             let ts = info.timestamp();
-            let capture_ns = ts.capture.as_nanos().min(u64::MAX as u128) as u64;
-            let callback_ns = ts.callback.as_nanos().min(u64::MAX as u128) as u64;
-            capture_stats.record(callback_ns.saturating_sub(capture_ns));
+            let delay_ns = ts.callback.duration_since(&ts.capture)
+                .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or(0);
+            capture_stats.record(delay_ns);
         },
         {
             let stats = Arc::clone(&capture_timing);
@@ -110,9 +111,10 @@ fn main() -> Result<()> {
             data.fill(0.0);
             if out_channels == 0 || data.is_empty() { return; }
             let ts = info.timestamp();
-            let callback_ns = ts.callback.as_nanos().min(u64::MAX as u128) as u64;
-            let playback_ns = ts.playback.as_nanos().min(u64::MAX as u128) as u64;
-            playback_stats.record(playback_ns.saturating_sub(callback_ns));
+            let delay_ns = ts.playback.duration_since(&ts.callback)
+                .map(|duration| duration.as_nanos().min(u64::MAX as u128) as u64)
+                .unwrap_or(0);
+            playback_stats.record(delay_ns);
         },
         {
             let stats = Arc::clone(&playback_timing);
