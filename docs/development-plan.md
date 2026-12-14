@@ -6,7 +6,8 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [ ] Build and run the Rust workspace on Windows.
 - [ ] Enumerate all input/output devices and supported formats.
 - [ ] Add explicit device selection rather than relying only on defaults.
-- [ ] Measure capture-to-playback latency using a repeatable loopback/impulse method.
+- [ ] Run the silent full-duplex stream check to confirm simultaneous microphone capture and headphone output stream stability.
+- [ ] Measure capture-to-playback latency using a repeatable hardware loopback/impulse method; callback cadence is not a latency measurement.
 - [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
 - [ ] Test laptop microphone and inline earphone microphone separately.
 - [ ] Inventory output devices and supported sample formats/rates/channels before full-duplex latency tests.
