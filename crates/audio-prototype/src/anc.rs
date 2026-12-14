@@ -1,18 +1,19 @@
-//! Bounded feedforward FxLMS controller core.
+//! Bounded, allocation-free feedforward FxLMS DSP core.
 //!
-//! This is a DSP primitive, not a ready-to-run ANC system. The caller must
-//! supply a synchronised reference sample and a genuine residual-error sample
-//! from a microphone at/near the listening position. The secondary-path model
-//! must be identified for the actual output device and acoustic geometry.
-//! Do not connect this controller to live headphone output until those
-//! prerequisites and an independent acoustic safety validation are satisfied.
+//! The caller must provide sample-synchronised reference and residual-error
+//! samples, plus a measured secondary-path FIR for the actual transducer and
+//! listening geometry. This module is not connected to live output: the
+//! runtime remains fail-closed until synchronisation, calibration and safety
+//! validation are implemented.
 
-/// Conservative, bounded feedforward filtered-x LMS controller.
+/// Conservative feedforward filtered-x LMS controller.
 pub struct FxLms {
     weights: Vec<f32>,
     reference_history: Vec<f32>,
     filtered_reference_history: Vec<f32>,
     secondary_path: Vec<f32>,
+    reference_head: usize,
+    filtered_head: usize,
     step_size: f32,
     epsilon: f32,
     output_limit: f32,
@@ -21,10 +22,7 @@ pub struct FxLms {
 
 impl FxLms {
     /// Construct a controller using an identified secondary-path FIR model.
-    ///
-    /// The secondary path must be measured for the real output transducer and
-    /// listening-position error microphone. Synthetic coefficients are not
-    /// valid calibration data.
+    /// Synthetic coefficients are suitable for simulation only, never live ANC.
     pub fn new(
         filter_len: usize,
         secondary_path: Vec<f32>,
@@ -53,6 +51,8 @@ impl FxLms {
             reference_history: vec![0.0; filter_len],
             filtered_reference_history: vec![0.0; filter_len],
             secondary_path,
+            reference_head: 0,
+            filtered_head: 0,
             step_size,
             epsilon: 1.0e-6,
             output_limit,
@@ -60,40 +60,49 @@ impl FxLms {
         })
     }
 
-    /// Process one sample. The caller supplies synchronised reference and
-    /// listening-position error samples. A separate safety supervisor and
-    /// immediate bypass are still mandatory.
+    /// Process one synchronised reference/error sample.
+    ///
+    /// The output is bounded. Non-finite input resets the adaptive state and
+    /// returns silence. A separate runtime safety supervisor is still required.
+    #[inline]
     pub fn process(&mut self, reference: f32, error: f32) -> f32 {
         if !reference.is_finite() || !error.is_finite() {
             self.reset();
             return 0.0;
         }
 
-        self.reference_history.rotate_right(1);
-        self.reference_history[0] = reference;
+        self.reference_head = (self.reference_head + self.reference_history.len() - 1)
+            % self.reference_history.len();
+        self.reference_history[self.reference_head] = reference;
 
         let control = self.weights.iter()
-            .zip(self.reference_history.iter())
-            .map(|(w, x)| w * x)
+            .enumerate()
+            .map(|(i, weight)| weight * self.reference_history[(self.reference_head + i) % self.reference_history.len()])
             .sum::<f32>()
             .clamp(-self.output_limit, self.output_limit);
 
-        // Filter the reference through the estimated secondary path.
         let filtered_sample = self.secondary_path.iter()
             .enumerate()
-            .map(|(i, s)| s * self.reference_history.get(i).copied().unwrap_or(0.0))
+            .map(|(i, coefficient)| {
+                let sample = self.reference_history.get((self.reference_head + i) % self.reference_history.len())
+                    .copied().unwrap_or(0.0);
+                coefficient * sample
+            })
             .sum::<f32>();
-        self.filtered_reference_history.rotate_right(1);
-        self.filtered_reference_history[0] = filtered_sample;
+
+        self.filtered_head = (self.filtered_head + self.filtered_reference_history.len() - 1)
+            % self.filtered_reference_history.len();
+        self.filtered_reference_history[self.filtered_head] = filtered_sample;
 
         let norm = self.filtered_reference_history.iter()
             .map(|x| x * x)
             .sum::<f32>() + self.epsilon;
         let delta = (-self.step_size * error / norm).clamp(-0.01, 0.01);
 
-        for (weight, filtered) in self.weights.iter_mut()
-            .zip(self.filtered_reference_history.iter())
-        {
+        for (i, weight) in self.weights.iter_mut().enumerate() {
+            let filtered = self.filtered_reference_history[
+                (self.filtered_head + i) % self.filtered_reference_history.len()
+            ];
             *weight = (*weight + delta * filtered)
                 .clamp(-self.coefficient_limit, self.coefficient_limit);
         }
@@ -101,11 +110,31 @@ impl FxLms {
         control
     }
 
-    /// Clear adaptive state. The controller returns zero until it reconverges.
+    /// Process a block without allocating. Input and output lengths must match.
+    /// On a size mismatch, the output is silenced and an error is returned.
+    pub fn process_block(
+        &mut self,
+        reference: &[f32],
+        error: &[f32],
+        output: &mut [f32],
+    ) -> Result<(), &'static str> {
+        if reference.len() != error.len() || reference.len() != output.len() {
+            output.fill(0.0);
+            return Err("reference, error and output blocks must have equal lengths");
+        }
+        for ((&x, &e), y) in reference.iter().zip(error.iter()).zip(output.iter_mut()) {
+            *y = self.process(x, e);
+        }
+        Ok(())
+    }
+
+    /// Clear adaptive state. The next output starts at zero.
     pub fn reset(&mut self) {
         self.weights.fill(0.0);
         self.reference_history.fill(0.0);
         self.filtered_reference_history.fill(0.0);
+        self.reference_head = 0;
+        self.filtered_head = 0;
     }
 
     pub fn output_limit(&self) -> f32 {
@@ -136,5 +165,37 @@ mod tests {
         }
         assert_eq!(controller.process(f32::NAN, 0.0), 0.0);
         assert_eq!(controller.process(0.0, f32::INFINITY), 0.0);
+    }
+
+    #[test]
+    fn block_api_fails_closed_on_mismatched_lengths() {
+        let mut controller = FxLms::new(8, vec![0.5], 0.02, 0.01, 1.0).unwrap();
+        let mut output = [1.0; 3];
+        assert!(controller.process_block(&[0.1; 2], &[0.0; 2], &mut output).is_err());
+        assert_eq!(output, [0.0; 3]);
+    }
+
+    #[test]
+    fn converges_in_a_deterministic_single_tap_simulation() {
+        let mut controller = FxLms::new(1, vec![0.5], 0.08, 0.04, 1.0).unwrap();
+        let mut seed = 0x1234_5678u32;
+        let mut residual_energy = 0.0f64;
+        let mut disturbance_energy = 0.0f64;
+        let mut control = 0.0f32;
+
+        for n in 0..40_000 {
+            seed = seed.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            let x = ((seed >> 8) as f32 / 16_777_216.0 - 0.5) * 2.0;
+            let disturbance = 0.015 * x;
+            let error = disturbance + 0.5 * control;
+            control = controller.process(x, error);
+            if n > 5_000 {
+                residual_energy += (error as f64).powi(2);
+                disturbance_energy += (disturbance as f64).powi(2);
+            }
+        }
+
+        let reduction_db = 10.0 * (disturbance_energy / residual_energy).log10();
+        assert!(reduction_db > 10.0, "synthetic reduction was only {reduction_db:.2} dB");
     }
 }
