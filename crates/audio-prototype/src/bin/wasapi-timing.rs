@@ -49,7 +49,7 @@ pub fn run() -> Result<()> {
     }
 
     // WASAPI COM objects are created and used on this thread.
-    initialize_mta().context("Could not initialize COM MTA")?;
+    initialize_mta().map_err(|error| anyhow::anyhow!("Could not initialize COM MTA: {error:?}"))?;
 
     let enumerator = DeviceEnumerator::new().context("Could not create WASAPI device enumerator")?;
     let input_devices = enumerator.get_device_collection(Direction::Capture)?;
@@ -158,7 +158,6 @@ pub fn run() -> Result<()> {
     if initial_space > 0 {
         let silence = vec![0u8; initial_space * render_block];
         render_client.write_to_device(
-            initial_space,
             &silence,
             Some(BufferFlags { silent: true, ..BufferFlags::default() }),
         ).context("Could not prime render buffer with silence")?;
@@ -258,7 +257,6 @@ pub fn run() -> Result<()> {
         if available > 0 {
             let silence = vec![0u8; available * render_block];
             render_client.write_to_device(
-                available,
                 &silence,
                 Some(BufferFlags { silent: true, ..BufferFlags::default() }),
             ).context("Could not maintain silent render stream")?;
