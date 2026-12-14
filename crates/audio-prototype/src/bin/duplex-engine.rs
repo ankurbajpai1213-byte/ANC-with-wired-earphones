@@ -107,6 +107,8 @@ fn main() -> Result<()> {
         );
     }
 
+    let input_format = format!("{:?}", input_supported.sample_format());
+    let output_format = format!("{:?}", output_supported.sample_format());
     let input_config: StreamConfig = input_supported.into();
     let output_config: StreamConfig = output_supported.into();
     let input_rms_bits = Arc::new(AtomicU32::new(0.0_f32.to_bits()));
@@ -119,13 +121,13 @@ fn main() -> Result<()> {
     println!("Output: {output_name}");
     println!(
         "Input format: {:?}, {} Hz, {} channel(s)",
-        input_config.sample_format(),
+        input_format,
         input_config.sample_rate.0,
         input_config.channels
     );
     println!(
         "Output format: {:?}, {} Hz, {} channel(s)",
-        output_config.sample_format(),
+        output_format,
         output_config.sample_rate.0,
         output_config.channels
     );
