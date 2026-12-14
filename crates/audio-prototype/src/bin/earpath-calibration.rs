@@ -107,41 +107,53 @@ fn main() -> Result<()> {
     let input_stream = input.build_input_stream(
         &in_config,
         {
-        let mut active_stage = usize::MAX;
-        let mut stage_samples: u64 = 0;
-        let mut stage_i = 0.0f64;
-        let mut stage_q = 0.0f64;
-        move |data: &[f32], _| {
-            if data.is_empty() || in_channels == 0 { return; }
-            let index = stage_in.load(Ordering::Relaxed);
-            if index > 1 { return; }
-            if index != active_stage {
-                if active_stage == 0 && stage_samples > 0 {
-                    let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt() / stage_samples as f64;
-                    baseline_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                } else if active_stage == 1 && stage_samples > 0 {
-                    let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt() / stage_samples as f64;
-                    tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                }
-                active_stage = index;
-                stage_samples = 0;
-                stage_i = 0.0;
-                stage_q = 0.0;
-            }
-            let mut sum = 0.0f64;
-            let frames = data.len() / in_channels;
-            if frames > 0 {
-                if index == 0 {
-                    baseline_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    baseline_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
+            let mut active_stage = usize::MAX;
+            let mut stage_samples: u64 = 0;
+            let mut stage_i = 0.0f64;
+            let mut stage_q = 0.0f64;
+            move |data: &[f32], _| {
+                if data.is_empty() || in_channels == 0 { return; }
+                let index = stage_in.load(Ordering::Relaxed);
+                if index > 1 { return; }
 
-                } else {
-                    tone_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
-                    tone_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
+                if index != active_stage {
+                    if active_stage == 0 && stage_samples > 0 {
+                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
+                            / stage_samples as f64;
+                        baseline_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    } else if active_stage == 1 && stage_samples > 0 {
+                        let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
+                            / stage_samples as f64;
+                        tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    }
+                    active_stage = index;
+                    stage_samples = 0;
+                    stage_i = 0.0;
+                    stage_q = 0.0;
+                }
 
+                let mut sum = 0.0f64;
+                for frame in data.chunks(in_channels) {
+                    let mono = frame.iter().map(|x| *x as f64).sum::<f64>() / frame.len() as f64;
+                    sum += mono * mono;
+                    let angle = std::f64::consts::TAU * TEST_HZ as f64
+                        * stage_samples as f64 / in_rate as f64;
+                    stage_i += mono * angle.cos();
+                    stage_q += mono * angle.sin();
+                    stage_samples += 1;
+                }
+
+                let frames = data.len() / in_channels;
+                if frames > 0 {
+                    if index == 0 {
+                        baseline_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                        baseline_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
+                    } else {
+                        tone_sum_in.fetch_add((sum * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                        tone_count_in.fetch_add((frames as u64) * 1_000_000_000, Ordering::Relaxed);
+                    }
                 }
             }
-        }
         },
         |err| eprintln!("Input stream error: {err}"),
         None,
