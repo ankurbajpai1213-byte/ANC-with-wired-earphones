@@ -195,6 +195,9 @@ fn main() -> Result<()> {
     let baseline = f32::from_bits(error_rms.load(Ordering::Relaxed));
     let ref_level = f32::from_bits(reference_rms.load(Ordering::Relaxed));
     println!("Baseline error-mic RMS: {:.7}; laptop reference RMS: {:.7}", baseline, ref_level);
+    if ref_level < 0.00005 {
+        bail!("The laptop microphone did not detect a strong enough reference tone. Output remains silent; check the iPad tone and microphone selection, then retry.");
+    }
 
     let mut results = Vec::with_capacity(12);
     for index in 0..12 {
