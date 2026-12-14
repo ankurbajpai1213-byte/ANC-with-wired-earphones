@@ -157,15 +157,22 @@ pub fn run() -> Result<()> {
     println!("Duration: {} seconds", args.seconds);
     println!("Output mode: digital silence only; no test tone, anti-noise, or file recording.");
 
-    // Prime the render endpoint with silence before starting it.
-    let initial_space = render.get_available_space_in_frames()? as usize;
-    if initial_space > 0 {
-        let silence = vec![0u8; initial_space * render_block];
+    // Keep only approximately one default device period queued. Filling the
+    // entire shared-mode buffer would manufacture avoidable output latency and
+    // make the capture-to-render horizon look worse than a paced stream.
+    let target_padding_frames = ((render_rate as u64 * render_default_period.max(render_min_period) as u64)
+        / HNS_PER_SECOND as u64).max(1) as u32;
+    let initial_space = render.get_available_space_in_frames()?;
+    let initial_frames = initial_space.min(target_padding_frames);
+    if initial_frames > 0 {
+        let silence = vec![0u8; initial_frames as usize * render_block];
         render_client.write_to_device(
             &silence,
             Some(BufferFlags { silent: true, ..BufferFlags::default() }),
-        ).context("Could not prime render buffer with silence")?;
+        ).context("Could not prime render buffer with target-period silence")?;
     }
+    println!("Target render padding: {target_padding_frames} frames ({:.3} ms)",
+        target_padding_frames as f64 * 1000.0 / render_rate as f64);
 
     capture.start_stream().context("Could not start WASAPI capture")?;
     render.start_stream().context("Could not start WASAPI render")?;
@@ -256,14 +263,18 @@ pub fn run() -> Result<()> {
             }
         }
 
-        // Keep the output stream alive with digital silence. No acoustic probe is played.
-        let available = render.get_available_space_in_frames()? as usize;
-        if available > 0 {
-            let silence = vec![0u8; available * render_block];
+        // Refill only the deficit to the target padding. Do not keep the whole
+        // shared-mode endpoint buffer full: that would add queueing delay.
+        let available = render.get_available_space_in_frames()?;
+        let current_padding = render.get_current_padding()?;
+        let needed = target_padding_frames.saturating_sub(current_padding);
+        let write_frames = available.min(needed);
+        if write_frames > 0 {
+            let silence = vec![0u8; write_frames as usize * render_block];
             render_client.write_to_device(
                 &silence,
                 Some(BufferFlags { silent: true, ..BufferFlags::default() }),
-            ).context("Could not maintain silent render stream")?;
+            ).context("Could not maintain target-period silent render queue")?;
         }
 
         std::thread::sleep(Duration::from_millis(2));
