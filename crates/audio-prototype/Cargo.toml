@@ -3,6 +3,7 @@ name = "audio-prototype"
 version = "0.1.0"
 edition.workspace = true
 license.workspace = true
+rust-version.workspace = true
 description = "Local microphone monitor and conservative brown-noise masking prototype"
 
 [dependencies]
