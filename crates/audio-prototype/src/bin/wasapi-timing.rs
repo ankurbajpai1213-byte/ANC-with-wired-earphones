@@ -1,0 +1,305 @@
+use anyhow::{bail, Context, Result};
+use clap::Parser;
+use std::time::{Duration, Instant};
+use wasapi::{
+    BufferFlags, DeviceEnumerator, Direction, StreamMode, initialize_mta,
+};
+
+const HNS_PER_SECOND: f64 = 10_000_000.0;
+
+#[derive(Parser, Debug)]
+#[command(
+    name = "wasapi-timing",
+    about = "Measures native WASAPI capture packet timestamps and render clock timing; outputs digital silence"
+)]
+struct Args {
+    /// Capture endpoint index from WASAPI enumeration (0 = default capture endpoint).
+    #[arg(long, default_value_t = 0)]
+    input: usize,
+    /// Render endpoint index from WASAPI enumeration (0 = default render endpoint).
+    #[arg(long, default_value_t = 0)]
+    output: usize,
+    /// Test duration in seconds.
+    #[arg(long, default_value_t = 30)]
+    seconds: u64,
+}
+
+#[derive(Default)]
+struct CaptureStats {
+    packets: u64,
+    frames: u64,
+    timestamp_valid: u64,
+    timestamp_zero: u64,
+    timestamp_errors: u64,
+    discontinuities: u64,
+    min_packet_frames: u32,
+    max_packet_frames: u32,
+    min_age_ms: f64,
+    max_age_ms: f64,
+    sum_age_ms: f64,
+    age_samples: u64,
+}
+
+fn main() -> Result<()> {
+    let args = Args::parse();
+    if !(5..=120).contains(&args.seconds) {
+        bail!("--seconds must be between 5 and 120.");
+    }
+
+    // WASAPI COM objects are created and used on this thread.
+    initialize_mta().context("Could not initialize COM MTA")?;
+
+    let enumerator = DeviceEnumerator::new().context("Could not create WASAPI device enumerator")?;
+    let input_devices = enumerator.get_device_collection(Direction::Capture)?;
+    let output_devices = enumerator.get_device_collection(Direction::Render)?;
+    let input_count = input_devices.get_nbr_devices()?;
+    let output_count = output_devices.get_nbr_devices()?;
+
+    if args.input >= input_count as usize {
+        bail!("Capture endpoint index {} is out of range ({} endpoints).", args.input, input_count);
+    }
+    if args.output >= output_count as usize {
+        bail!("Render endpoint index {} is out of range ({} endpoints).", args.output, output_count);
+    }
+
+    let input_device = input_devices.get_device_at_index(args.input as u32)?;
+    let output_device = output_devices.get_device_at_index(args.output as u32)?;
+    let input_name = input_device.get_friendlyname().unwrap_or_else(|_| "<capture endpoint>".into());
+    let output_name = output_device.get_friendlyname().unwrap_or_else(|_| "<render endpoint>".into());
+
+    let mut capture = input_device.get_iaudioclient().context("Could not activate WASAPI capture client")?;
+    let mut render = output_device.get_iaudioclient().context("Could not activate WASAPI render client")?;
+
+    let capture_format = capture.get_mixformat().context("Could not read capture mix format")?;
+    let render_format = render.get_mixformat().context("Could not read render mix format")?;
+    let capture_rate = capture_format.get_samplespersec();
+    let render_rate = render_format.get_samplespersec();
+    let capture_block = capture_format.get_blockalign() as usize;
+    let render_block = render_format.get_blockalign() as usize;
+
+    if capture_rate == 0 || render_rate == 0 || capture_block == 0 || render_block == 0 {
+        bail!("WASAPI returned an invalid mix format.");
+    }
+
+    let (capture_default_period, capture_min_period) =
+        capture.get_device_period().context("Could not read capture device period")?;
+    let (render_default_period, render_min_period) =
+        render.get_device_period().context("Could not read render device period")?;
+
+    // Shared polling mode preserves compatibility with ordinary USB audio endpoints.
+    // A 20 ms-or-larger buffer is intentional for this diagnostic, not an ANC latency target.
+    let capture_buffer_hns = (capture_default_period * 4).max(200_000);
+    let render_buffer_hns = (render_default_period * 4).max(200_000);
+
+    capture.initialize_client(
+        &capture_format,
+        Direction::Capture,
+        StreamMode::PollingShared {
+            autoconvert: true,
+            buffer_duration_hns: capture_buffer_hns,
+        },
+        None,
+    ).context("Could not initialize WASAPI capture stream")?;
+
+    render.initialize_client(
+        &render_format,
+        Direction::Render,
+        StreamMode::PollingShared {
+            autoconvert: true,
+            buffer_duration_hns: render_buffer_hns,
+        },
+        None,
+    ).context("Could not initialize WASAPI render stream")?;
+
+    let capture_buffer_frames = capture.get_buffer_size()?;
+    let render_buffer_frames = render.get_buffer_size()?;
+    let capture_stream_latency = capture.get_stream_latency().ok();
+    let render_stream_latency = render.get_stream_latency().ok();
+
+    let capture_client = capture.get_audiocaptureclient()?;
+    let render_client = render.get_audiorenderclient()?;
+    let render_clock = render.get_audioclock().context("Could not get WASAPI render audio clock")?;
+    let render_clock_frequency = render_clock.get_frequency().context("Could not read render clock frequency")?;
+
+    println!("NATIVE WASAPI FULL-DUPLEX TIMING DIAGNOSTIC");
+    println!("Capture: {input_name}");
+    println!("  mix format: {} Hz, {} channel(s), {} bits/sample, block align {} bytes",
+        capture_rate, capture_format.get_nchannels(), capture_format.get_bitspersample(), capture_block);
+    println!("  device period default/min: {:.3} / {:.3} ms",
+        capture_default_period as f64 / 10_000.0, capture_min_period as f64 / 10_000.0);
+    println!("  buffer frames: {capture_buffer_frames}");
+    if let Some(latency) = capture_stream_latency {
+        println!("  WASAPI stream latency estimate: {:.3} ms", latency as f64 / 10_000.0);
+    }
+    println!("Render: {output_name}");
+    println!("  mix format: {} Hz, {} channel(s), {} bits/sample, block align {} bytes",
+        render_rate, render_format.get_nchannels(), render_format.get_bitspersample(), render_block);
+    println!("  device period default/min: {:.3} / {:.3} ms",
+        render_default_period as f64 / 10_000.0, render_min_period as f64 / 10_000.0);
+    println!("  buffer frames: {render_buffer_frames}");
+    if let Some(latency) = render_stream_latency {
+        println!("  WASAPI stream latency estimate: {:.3} ms", latency as f64 / 10_000.0);
+    }
+    println!("Render clock frequency: {render_clock_frequency}");
+    println!("Duration: {} seconds", args.seconds);
+    println!("Output mode: digital silence only; no test tone, anti-noise, or file recording.");
+
+    // Prime the render endpoint with silence before starting it.
+    let initial_space = render.get_available_space_in_frames()? as usize;
+    if initial_space > 0 {
+        let silence = vec![0u8; initial_space * render_block];
+        render_client.write_to_device(
+            initial_space,
+            &silence,
+            Some(BufferFlags { silent: true, ..BufferFlags::default() }),
+        ).context("Could not prime render buffer with silence")?;
+    }
+
+    capture.start_stream().context("Could not start WASAPI capture")?;
+    render.start_stream().context("Could not start WASAPI render")?;
+
+    let mut stats = CaptureStats {
+        min_packet_frames: u32::MAX,
+        min_age_ms: f64::INFINITY,
+        ..CaptureStats::default()
+    };
+    let start = Instant::now();
+    let duration = Duration::from_secs(args.seconds);
+    let mut last_capture_qpc_hns: Option<u64> = None;
+    let mut last_render_qpc_hns: Option<u64> = None;
+    let mut render_clock_samples = 0u64;
+    let mut render_padding_min = u32::MAX;
+    let mut render_padding_max = 0u32;
+    let mut render_padding_sum = 0u64;
+    let mut render_padding_samples = 0u64;
+    let mut render_qpc_regressions = 0u64;
+
+    while start.elapsed() < duration {
+        // Drain every currently available capture packet.
+        loop {
+            let next_frames = capture_client.get_next_packet_size()?
+                .context("Shared-mode capture did not report a packet size")?;
+            if next_frames == 0 {
+                break;
+            }
+
+            let mut packet = vec![0u8; next_frames as usize * capture_block];
+            let (frames_read, info) = capture_client.read_from_device(&mut packet)
+                .context("Could not read WASAPI capture packet")?;
+            if frames_read == 0 {
+                continue;
+            }
+
+            stats.packets += 1;
+            stats.frames += frames_read as u64;
+            stats.min_packet_frames = stats.min_packet_frames.min(frames_read);
+            stats.max_packet_frames = stats.max_packet_frames.max(frames_read);
+            if info.flags.timestamp_error {
+                stats.timestamp_errors += 1;
+            }
+            if info.flags.data_discontinuity {
+                stats.discontinuities += 1;
+            }
+
+            // BufferInfo.timestamp is the QPC timestamp, in 100-ns units,
+            // for the first frame in this capture packet.
+            if info.timestamp == 0 {
+                stats.timestamp_zero += 1;
+            } else {
+                stats.timestamp_valid += 1;
+                last_capture_qpc_hns = Some(info.timestamp);
+                if let Some(render_qpc_hns) = last_render_qpc_hns {
+                    // Estimate the next render presentation horizon by adding the
+                    // current render padding to the render clock's QPC observation.
+                    let padding = render.get_current_padding()? as f64;
+                    let padding_hns = padding * HNS_PER_SECOND / render_rate as f64;
+                    let estimated_presentation_qpc = render_qpc_hns as f64 + padding_hns;
+                    let age_ms = (estimated_presentation_qpc - info.timestamp as f64) / 10_000.0;
+                    if age_ms.is_finite() {
+                        stats.min_age_ms = stats.min_age_ms.min(age_ms);
+                        stats.max_age_ms = stats.max_age_ms.max(age_ms);
+                        stats.sum_age_ms += age_ms;
+                        stats.age_samples += 1;
+                    }
+                }
+            }
+        }
+
+        // Observe the render device clock in the same QPC time domain.
+        let (_device_position, render_qpc) = render_clock.get_position()
+            .context("Could not read WASAPI render clock")?;
+        if render_qpc != 0 {
+            if let Some(previous) = last_render_qpc_hns {
+                if render_qpc < previous {
+                    render_qpc_regressions += 1;
+                }
+            }
+            last_render_qpc_hns = Some(render_qpc);
+            render_clock_samples += 1;
+        }
+
+        let padding = render.get_current_padding()?;
+        render_padding_min = render_padding_min.min(padding);
+        render_padding_max = render_padding_max.max(padding);
+        render_padding_sum += padding as u64;
+        render_padding_samples += 1;
+
+        // Keep the output stream alive with digital silence. No acoustic probe is played.
+        let available = render.get_available_space_in_frames()? as usize;
+        if available > 0 {
+            let silence = vec![0u8; available * render_block];
+            render_client.write_to_device(
+                available,
+                &silence,
+                Some(BufferFlags { silent: true, ..BufferFlags::default() }),
+            ).context("Could not maintain silent render stream")?;
+        }
+
+        std::thread::sleep(Duration::from_millis(2));
+    }
+
+    let _ = capture.stop_stream();
+    let _ = render.stop_stream();
+
+    println!("\nCAPTURE PACKET TIMING");
+    println!("  packets: {}", stats.packets);
+    println!("  frames: {}", stats.frames);
+    println!("  packet size min/max: {} / {} frames",
+        if stats.min_packet_frames == u32::MAX { 0 } else { stats.min_packet_frames },
+        stats.max_packet_frames);
+    println!("  valid capture QPC timestamps: {}", stats.timestamp_valid);
+    println!("  zero capture timestamps: {}", stats.timestamp_zero);
+    println!("  timestamp-error flags: {}", stats.timestamp_errors);
+    println!("  data discontinuities: {}", stats.discontinuities);
+    if let Some(qpc) = last_capture_qpc_hns {
+        println!("  last capture packet QPC timestamp: {qpc} (100-ns units)");
+    }
+
+    println!("\nRENDER CLOCK / QUEUE");
+    println!("  render clock samples: {render_clock_samples}");
+    println!("  render QPC regressions: {render_qpc_regressions}");
+    println!("  padding min/mean/max: {} / {:.1} / {} frames",
+        if render_padding_min == u32::MAX { 0 } else { render_padding_min },
+        if render_padding_samples > 0 { render_padding_sum as f64 / render_padding_samples as f64 } else { 0.0 },
+        render_padding_max);
+
+    println!("\nCAPTURE-TO-RENDER HORIZON ESTIMATE");
+    println!("  paired samples: {}", stats.age_samples);
+    if stats.age_samples > 0 {
+        println!("  min/mean/max: {:.3} / {:.3} / {:.3} ms",
+            stats.min_age_ms,
+            stats.sum_age_ms / stats.age_samples as f64,
+            stats.max_age_ms);
+    } else {
+        println!("  unavailable: capture packet QPC timestamps and render clock QPC were not both usable.");
+    }
+
+    println!("\nLIMITATIONS");
+    println!("  This compares capture packet QPC time with a render-clock QPC observation plus current output padding.");
+    println!("  It is a live pipeline horizon estimate, not a calibrated acoustic round-trip or ear-drum measurement.");
+    println!("  It includes shared-mode engine buffering and polling effects; do not treat it as a direct ANC feasibility verdict.");
+    println!("  No audio samples are written to disk; capture buffers exist only briefly in memory and are discarded.");
+    println!("  Output is digital silence throughout.");
+
+    Ok(())
+}
