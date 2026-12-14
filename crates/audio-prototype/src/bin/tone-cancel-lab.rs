@@ -3,7 +3,7 @@ use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
@@ -116,27 +116,37 @@ fn main() -> Result<()> {
             {
                 let mut observed_stage = usize::MAX;
                 let mut frames_in_stage = 0u64;
-                let mut sum = 0.0f64;
+                let mut sum_i = 0.0f64;
+                let mut sum_q = 0.0f64;
                 let mut count = 0u64;
+                let mut lock_phase = 0.0f64;
+                let lock_step = TAU as f64 * args.frequency as f64 / 48_000.0;
                 move |data: &[f32], _| {
                     let current = stage.load(Ordering::Relaxed);
                     if current != observed_stage {
                         observed_stage = current;
                         frames_in_stage = 0;
-                        sum = 0.0;
+                        sum_i = 0.0;
+                        sum_q = 0.0;
                         count = 0;
+                        lock_phase = 0.0;
                     }
                     for frame in data.chunks(err_channels) {
                         let x = frame.iter().map(|v| *v as f64).sum::<f64>() / frame.len() as f64;
-                        // Ignore the first 250 ms after each phase change.
+                        // Ignore 250 ms after each phase change, then measure only
+                        // the component coherent with the requested test frequency.
                         if frames_in_stage >= 12_000 {
-                            sum += x * x;
+                            sum_i += x * lock_phase.cos();
+                            sum_q += x * lock_phase.sin();
                             count += 1;
                         }
+                        lock_phase = (lock_phase + lock_step) % TAU as f64;
                         frames_in_stage += 1;
                     }
                     if count > 0 {
-                        value.store(((sum / count as f64).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        let amplitude = 2.0 * (sum_i.hypot(sum_q) / count as f64);
+                        let estimated_rms = amplitude / 2.0f64.sqrt();
+                        value.store((estimated_rms as f32).to_bits(), Ordering::Relaxed);
                     }
                 }
             },
