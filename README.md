@@ -38,6 +38,7 @@ cargo run -p audio-prototype --bin mic-envelope -- --input-a 0 --input-b 1 --sec
 cargo run -p audio-prototype --bin mic-waveform -- --input-a 0 --input-b 1 --seconds 15
 cargo run -p audio-prototype --bin audio-devices
 cargo run -p audio-prototype --bin duplex-check -- --input 0 --output 1 --seconds 30
+cargo run -p audio-prototype --bin stream-timestamps -- --input 1 --output 1 --seconds 30
 ```
 
 The second command runs the **masking diagnostic**, not ANC. Start at low system volume. The digital output ceiling is not a calibrated SPL limit.
@@ -49,7 +50,8 @@ The second command runs the **masking diagnostic**, not ANC. Start at low system
 - `crates/audio-prototype/src/bin/mic-envelope.rs`: callback-time loudness-envelope comparison.
 - `crates/audio-prototype/src/bin/mic-waveform.rs`: short in-memory capture comparing low-frequency waveform structure in early, middle and late windows. Raw samples are not written to disk. Callback timing remains approximate; this is not full-band coherence or an ANC controller.
 - `crates/audio-prototype/src/bin/audio-devices.rs`: enumerates available input/output devices and supported sample formats, channel counts and sample-rate ranges; it does not measure latency.
-- `crates/audio-prototype/src/bin/duplex-check.rs`: opens a selected input stream and output stream simultaneously, captures input statistics, and sends digital silence to the output. It checks stream operation and callback cadence only; it does not measure hardware or acoustic latency.
+- `crates/audio-prototype/src/bin/duplex-check.rs`: opens a selected input stream and output stream simultaneously, captures input statistics, and sends digital silence to the output. It checks stream operation and callback cadence only.
+- `crates/audio-prototype/src/bin/stream-timestamps.rs`: reports CPAL per-stream input capture-to-callback and output callback-to-playback timestamp intervals while outputting digital silence. These are not an end-to-end round-trip or acoustic latency measurement.
 - `docs/technical-spec.md`: ANC-first technical specification.
 - `docs/anc-feasibility.md`: ANC constraints and validation protocol.
 - `docs/development-plan.md`: development milestones.
