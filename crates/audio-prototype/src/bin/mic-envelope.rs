@@ -58,6 +58,11 @@ fn capture_device(
     let channels = supported.channels() as usize;
     let config: StreamConfig = supported.into();
     let frames_per_window = ((sample_rate as u64 * window_ms) / 1000).max(1) as usize;
+    // Keep window accumulation state across callbacks so windows are emitted
+    // even when a device callback contains less than one complete window.
+    let mut sum_squares = 0.0f64;
+    let mut frame_count = 0usize;
+    let mut window_start: Option<Instant> = None;
 
     let stream = device.build_input_stream(
         &config,
@@ -72,9 +77,6 @@ fn capture_device(
             let callback_duration = Duration::from_secs_f64(frames as f64 / sample_rate as f64);
             let callback_start = callback_end.checked_sub(callback_duration).unwrap_or(callback_end);
 
-            let mut sum_squares = 0.0f64;
-            let mut frame_count = 0usize;
-            let mut window_start: Option<Instant> = None;
             let mut output = match envelope.lock() {
                 Ok(v) => v,
                 Err(_) => return,
