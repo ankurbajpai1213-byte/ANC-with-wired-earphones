@@ -118,3 +118,30 @@ Command: `cargo run -p audio-prototype --bin wasapi-timing -- --input 0 --output
 Interpretation: The initial diagnostic requested four default device periods (40 ms) in shared mode. This deliberately conservative buffer setting materially inflated the endpoint queue. It is not evidence that the hardware itself has a 52 ms irreducible latency, and the horizon remains an uncalibrated pipeline estimate rather than acoustic round-trip latency.
 
 Follow-up implementation: reduce the shared-mode diagnostic request to one default device period (bounded below by the reported minimum period), and print the requested duration. Re-run the same command to see whether Windows/driver accepts or rounds the request and whether endpoint buffers/padding decrease. This is still a diagnostic change only; no ANC signal is generated.
+
+
+## WASAPI Default vs Raw capture comparison — implementation added
+
+Added `crates/audio-prototype/src/bin/wasapi-capture-modes.rs`.
+
+The diagnostic opens two shared-mode capture clients on the same physical microphone endpoint at the same time:
+- Default client: normal Windows shared-mode processing.
+- Raw client: requests `AUDCLNT_STREAMOPTIONS_RAW` through `IAudioClient2::SetClientProperties` before stream initialization.
+
+Both clients use the endpoint mix format and are sampled concurrently to reduce variation from a changing movie or noise source. The program calculates in-memory RMS, peak absolute amplitude, mean/DC offset, min/max, near-full-scale sample count, packet/frame counts, discontinuities and timestamp errors. It writes no audio to disk.
+
+Run after pulling the commit:
+
+```powershell
+cargo run -p audio-prototype --bin wasapi-capture-modes -- --input 0 --seconds 30
+```
+
+During the test, keep the laptop and microphone stationary and play the same movie/noise source at a normal, safe volume. Do not change the Windows device settings between streams.
+
+Interpretation limits:
+- Raw mode requests that Windows bypass system signal-processing effects; it does not disable endpoint-specific always-on APO, driver or hardware processing.
+- A Raw-mode request failure is reported explicitly; the tool does not silently fall back and label the stream Raw.
+- A difference in RMS/peak alone does not prove noise suppression was active. Gain control, beamforming and other processing can also change signal levels.
+- Similar results do not prove the entire capture path is unprocessed.
+- This is a digital capture comparison, not a calibrated microphone sensitivity, sound-pressure or ANC-feasibility measurement.
+- No anti-noise is generated and no samples are saved.
