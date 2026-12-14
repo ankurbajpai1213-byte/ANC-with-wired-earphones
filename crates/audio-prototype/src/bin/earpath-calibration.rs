@@ -111,13 +111,14 @@ fn main() -> Result<()> {
             let mut stage_samples: u64 = 0;
             let mut stage_i = 0.0f64;
             let mut stage_q = 0.0f64;
+            let mut window_sum = 0.0f64;
             move |data: &[f32], _| {
                 if data.is_empty() || in_channels == 0 { return; }
                 let index = stage_in.load(Ordering::Relaxed);
                 if index > 1 {
                     if active_stage == 1 && stage_samples > 0 {
                         let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
-                            / stage_samples as f64;
+                            / window_sum.max(1.0);
                         tone_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     }
                     active_stage = index;
@@ -127,7 +128,7 @@ fn main() -> Result<()> {
                 if index != active_stage {
                     if active_stage == 0 && stage_samples > 0 {
                         let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
-                            / stage_samples as f64;
+                            / window_sum.max(1.0);
                         baseline_bin_in.store((magnitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
                     } else if active_stage == 1 && stage_samples > 0 {
                         let magnitude = 2.0 * (stage_i * stage_i + stage_q * stage_q).sqrt()
@@ -138,16 +139,23 @@ fn main() -> Result<()> {
                     stage_samples = 0;
                     stage_i = 0.0;
                     stage_q = 0.0;
+                    window_sum = 0.0;
                 }
 
                 let mut sum = 0.0f64;
                 for frame in data.chunks(in_channels) {
                     let mono = frame.iter().map(|x| *x as f64).sum::<f64>() / frame.len() as f64;
                     sum += mono * mono;
+                    // Hann-window the coherent detector to reduce leakage from
+                    // unrelated nearby frequencies and callback-boundary effects.
+                    let n_total = (STAGE_SECONDS * in_rate as u64).max(2) as f64;
+                    let position = stage_samples as f64;
+                    let window = 0.5 - 0.5 * (std::f64::consts::TAU * position / (n_total - 1.0)).cos();
                     let angle = std::f64::consts::TAU * TEST_HZ as f64
-                        * stage_samples as f64 / in_rate as f64;
-                    stage_i += mono * angle.cos();
-                    stage_q += mono * angle.sin();
+                        * position / in_rate as f64;
+                    stage_i += mono * window * angle.cos();
+                    stage_q += mono * window * angle.sin();
+                    window_sum += window;
                     stage_samples += 1;
                 }
 
@@ -219,9 +227,14 @@ fn main() -> Result<()> {
     let tone_bin = tone_bin.load(Ordering::Relaxed) as f64 / 1_000_000_000.0;
     println!("Silent baseline broadband RMS: {:.7} ({} frames)", baseline_rms, base_frames as u64);
     println!("100 Hz stage broadband RMS: {:.7} ({} frames)", tone_rms, measured_frames as u64);
-    println!("100 Hz lock-in magnitude — baseline: {:.7}, tone stage: {:.7}", baseline_bin, tone_bin);
+    println!("100 Hz Hann lock-in amplitude — baseline: {:.7}, tone stage: {:.7}", baseline_bin, tone_bin);
+    if baseline_bin > 0.0 {
+        println!("Tone/baseline 100 Hz ratio: {:.3}x", tone_bin / baseline_bin);
+    } else {
+        println!("Tone/baseline 100 Hz ratio: unavailable (baseline below measurement resolution)");
+    }
     println!("\nElapsed: {:.1}s", start.elapsed().as_secs_f64());
-    println!("Interpretation: lock-in magnitude isolates energy near 100 Hz more selectively than broadband RMS, but this streaming estimate is not a calibrated secondary-path or ANC measurement.");
+    println!("Interpretation: Hann-windowed lock-in estimates the microphone component near 100 Hz. It does not measure output-to-input phase, calibrated SPL, or the complete secondary path; do not treat it as ANC validation.");
     println!("The inline microphone is outside the ear canal; results depend strongly on how it is held.");
     Ok(())
 }
