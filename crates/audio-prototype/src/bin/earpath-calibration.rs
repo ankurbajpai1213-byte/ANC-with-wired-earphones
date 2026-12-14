@@ -3,7 +3,7 @@ use clap::Parser;
 use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{SampleFormat, StreamConfig};
 use std::f32::consts::TAU;
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, Instant};
@@ -69,6 +69,7 @@ fn main() -> Result<()> {
     let out_config: StreamConfig = out_supported.into();
 
     let stage = Arc::new(AtomicUsize::new(0));
+    let stage_in = Arc::clone(&stage);
     let stage_out = Arc::clone(&stage);
     let running = Arc::new(AtomicBool::new(true));
     let running_out = Arc::clone(&running);
@@ -91,7 +92,7 @@ fn main() -> Result<()> {
         &in_config,
         move |data: &[f32], _| {
             if data.is_empty() || in_channels == 0 { return; }
-            let index = stage.load(Ordering::Relaxed);
+            let index = stage_in.load(Ordering::Relaxed);
             if index >= TONES_HZ.len() { return; }
             let mut sum = 0.0f64;
             for frame in data.chunks(in_channels) {
