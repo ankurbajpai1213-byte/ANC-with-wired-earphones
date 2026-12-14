@@ -117,6 +117,8 @@ fn main() -> Result<()> {
 
     let ref_rms = Arc::new(AtomicU32::new(0));
     let ref_peak = Arc::new(AtomicU32::new(0));
+    let ref_processed_rms = Arc::new(AtomicU32::new(0));
+    let ref_processed_peak = Arc::new(AtomicU32::new(0));
     let ref_frames = Arc::new(AtomicU64::new(0));
     let err_rms = Arc::new(AtomicU32::new(0));
     let err_peak = Arc::new(AtomicU32::new(0));
@@ -128,6 +130,8 @@ fn main() -> Result<()> {
     let ref_stream = {
         let rms = Arc::clone(&ref_rms);
         let peak = Arc::clone(&ref_peak);
+        let processed_rms = Arc::clone(&ref_processed_rms);
+        let processed_peak = Arc::clone(&ref_processed_peak);
         let frames = Arc::clone(&ref_frames);
         let fault = Arc::clone(&fault);
         reference.build_input_stream(
@@ -140,15 +144,19 @@ fn main() -> Result<()> {
                     if tonal_enabled {
                         let mut before = 0.0f64;
                         let mut after = 0.0f64;
+                        let mut processed_peak_value = 0.0f32;
                         for frame in data.chunks(ref_channels) {
                             let x = frame.iter().copied().sum::<f32>() / frame.len() as f32;
                             let y = reducer.process_sample(x);
                             before += (x as f64) * (x as f64);
                             after += (y as f64) * (y as f64);
+                            processed_peak_value = processed_peak_value.max(y.abs());
                         }
                         let count = (data.len() / ref_channels).max(1) as f64;
                         rms.store(((before / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
                         peak.store(((after / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        processed_rms.store(((after / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        processed_peak.store(processed_peak_value.to_bits(), Ordering::Relaxed);
                         frames.fetch_add(count as u64, Ordering::Relaxed);
                     } else {
                         rms_callback(data, ref_channels, &rms, &peak, &frames);
@@ -190,7 +198,7 @@ fn main() -> Result<()> {
     println!("Error mic: {error_name} ({rate} Hz, {err_channels} ch)");
     println!("Output:    {output_name} ({rate} Hz, {out_channels} ch)");
     println!("Mode: SAFE BYPASS — output is digital silence.");
-    println!("Tonal reduction shadow mode: {}", if args.tonal_reduction { "enabled on reference samples; no playback output" } else { "disabled" });
+    println!("Tonal reduction shadow mode: {}", if args.tonal_reduction { "enabled on reference samples; experimental processed signal is analysed only, never played" } else { "disabled" });
     println!("All three streams will run concurrently. No microphone audio is routed to the EarPods.");
     println!("This validates concurrent endpoint operation, not acoustic alignment or ANC performance.");
 
@@ -207,10 +215,12 @@ fn main() -> Result<()> {
         let rp = f32::from_bits(ref_peak.load(Ordering::Relaxed));
         let er = f32::from_bits(err_rms.load(Ordering::Relaxed));
         let ep = f32::from_bits(err_peak.load(Ordering::Relaxed));
+        let processed = f32::from_bits(ref_processed_rms.load(Ordering::Relaxed));
+        let processed_peak_value = f32::from_bits(ref_processed_peak.load(Ordering::Relaxed));
         let drift = "independent callbacks; no sample alignment inferred";
         println!(
-            "t={:>3}s reference_rms={:.6} peak={:.6} | earpods_mic_rms={:.6} peak={:.6} | {}",
-            start.elapsed().as_secs(), rr, rp, er, ep, drift
+            "t={:>3}s reference_rms={:.6} peak={:.6} processed_rms={:.6} processed_peak={:.6} | earpods_mic_rms={:.6} peak={:.6} | {}",
+            start.elapsed().as_secs(), rr, rp, processed, processed_peak_value, er, ep, drift
         );
         thread::sleep(Duration::from_secs(1));
     }
