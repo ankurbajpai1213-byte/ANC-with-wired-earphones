@@ -11,7 +11,9 @@ This is a diagnostic only. It does not generate anti-noise, alter the microphone
 From the repository root in PowerShell:
 
 ```powershell
-git pull origin main
+git fetch origin
+git checkout diagnostic/sample-level-capture-comparison
+git pull
 cargo run -p audio-prototype --bin wasapi-waveform-compare -- --input 0 --seconds 20 --max-lag-ms 30
 ```
 
