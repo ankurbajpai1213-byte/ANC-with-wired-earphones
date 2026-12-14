@@ -154,7 +154,7 @@ fn main() -> Result<()> {
                         }
                         let count = (data.len() / ref_channels).max(1) as f64;
                         rms.store(((before / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
-                        peak.store(((after / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
+                        peak.store(((before / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
                         processed_rms.store(((after / count).sqrt() as f32).to_bits(), Ordering::Relaxed);
                         processed_peak.store(processed_peak_value.to_bits(), Ordering::Relaxed);
                         frames.fetch_add(count as u64, Ordering::Relaxed);
