@@ -15,8 +15,34 @@ struct Args {
     list_devices: bool,
 
     /// Digital output amplitude (0.0 to 0.05). Start low.
-    #[arg(long, default_value_t = 0.015, value_parser = clap::value_parser!(f32).range(0.0..=0.05))]
+    #[arg(long, default_value_t = 0.015, value_parser = clap::value_parser!(f32))]
     level: f32,
+}
+
+struct BrownNoise {
+    state: u32,
+    brown: f32,
+}
+
+impl BrownNoise {
+    fn new() -> Self {
+        Self {
+            state: 0xA341_316C,
+            brown: 0.0,
+        }
+    }
+
+    fn next_sample(&mut self) -> f32 {
+        // Xorshift32 pseudo-random white-noise source.
+        self.state ^= self.state << 13;
+        self.state ^= self.state >> 17;
+        self.state ^= self.state << 5;
+
+        let white = ((self.state as f32 / u32::MAX as f32) * 2.0) - 1.0;
+        self.brown = (self.brown + white * 0.025) * 0.999;
+        self.brown = self.brown.clamp(-1.0, 1.0);
+        self.brown
+    }
 }
 
 fn print_devices(host: &cpal::Host) -> Result<()> {
@@ -42,8 +68,8 @@ fn main() -> Result<()> {
         return print_devices(&host);
     }
 
-    if args.level > 0.05 {
-        bail!("Output level exceeds the prototype's hard digital ceiling (0.05).");
+    if !args.level.is_finite() || !(0.0..=0.05).contains(&args.level) {
+        bail!("Output level must be between 0.0 and 0.05.");
     }
 
     let input_device = host.default_input_device()
@@ -89,21 +115,14 @@ fn main() -> Result<()> {
     ).context("Failed to create microphone capture stream")?;
 
     let level = args.level;
+    let mut noise = BrownNoise::new();
     let output_stream = output_device.build_output_stream(
         &output_config,
         move |data: &mut [f32], _| {
-            // A damped random walk produces a low-frequency-heavy brown-noise texture.
-            // This is masking audio only; it is not calculated from the microphone signal.
-            let mut state = 0xA341_316Cu32;
-            let mut brown = 0.0f32;
+            // The generator state persists between callbacks to avoid repeating blocks.
+            // This signal is masking audio only; it is not an inverse of microphone audio.
             for sample in data.iter_mut() {
-                state ^= state << 13;
-                state ^= state >> 17;
-                state ^= state << 5;
-                let white = ((state as f32 / u32::MAX as f32) * 2.0) - 1.0;
-                brown = (brown + white * 0.025) * 0.999;
-                brown = brown.clamp(-1.0, 1.0);
-                *sample = brown * level;
+                *sample = noise.next_sample() * level;
             }
         },
         move |err| eprintln!("Output stream error: {err}"),
@@ -117,5 +136,28 @@ fn main() -> Result<()> {
         thread::sleep(Duration::from_secs(1));
         let rms = f32::from_bits(input_level.load(Ordering::Relaxed));
         println!("Microphone RMS: {:.5}", rms);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::BrownNoise;
+
+    #[test]
+    fn brown_noise_samples_are_finite_and_bounded() {
+        let mut noise = BrownNoise::new();
+        for _ in 0..100_000 {
+            let sample = noise.next_sample();
+            assert!(sample.is_finite());
+            assert!((-1.0..=1.0).contains(&sample));
+        }
+    }
+
+    #[test]
+    fn brown_noise_generator_advances_between_samples() {
+        let mut noise = BrownNoise::new();
+        let first = noise.next_sample();
+        let second = noise.next_sample();
+        assert_ne!(first, second);
     }
 }
