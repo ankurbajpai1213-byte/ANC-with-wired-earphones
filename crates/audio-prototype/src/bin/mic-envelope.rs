@@ -253,9 +253,12 @@ mod tests {
 
     #[test]
     fn pearson_detects_identical_envelopes() {
-        let a = vec![Some(1.0), Some(2.0), Some(3.0), Some(4.0)];
-        let b = vec![Some(1.0), Some(2.0), Some(3.0), Some(4.0)];
-        let result = pearson(&a, &b, 0).unwrap();
+        // pearson() deliberately requires at least 20 overlapping pairs.
+        let values: Vec<Option<f64>> = (0..32)
+            .map(|i| Some((i as f64 * 0.37).sin() + i as f64 * 0.11))
+            .collect();
+        let result = pearson(&values, &values, 0).unwrap();
         assert!((result.0 - 1.0).abs() < 1e-9);
+        assert_eq!(result.1, 32);
     }
 }
