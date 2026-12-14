@@ -11,6 +11,7 @@ The primary product outcome is measurable acoustic noise reduction at the listen
 - [x] Probe CPAL per-stream timestamps: output playback estimate available (10.004 ms mean); input capture-to-callback difference unavailable on the tested Windows headset endpoint (all 2,999 intervals unavailable). This is not zero capture latency.
 - [x] Implement native WASAPI capture-packet QPC, render audio-clock QPC, device-period, stream-latency and output-padding diagnostic. It uses a common QPC time base to estimate the current capture-to-render presentation horizon; this remains a driver/pipeline estimate, not acoustic latency.
 - [ ] Run the native WASAPI diagnostic on the Windows EarPods default endpoints; inspect timestamp validity, packet discontinuities, render clock monotonicity, buffer padding and pipeline horizon.
+- [ ] Run the simultaneous WASAPI Default-vs-Raw microphone capture comparison; inspect RMS, peak, DC offset, clipping, discontinuities and whether Raw is accepted by the endpoint.
 - [ ] Measure end-to-end acoustic latency using a repeatable calibrated loopback/impulse method; native per-stream estimates and callback cadence alone are not acoustic round-trip latency.
 - [ ] Record sample rates, buffers, driver mode, underruns and stream stability.
 - [ ] Test laptop microphone and inline earphone microphone separately.
