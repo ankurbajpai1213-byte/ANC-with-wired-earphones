@@ -102,3 +102,19 @@ Command: `cargo run -p audio-prototype --bin stream-timestamps -- --input 1 --ou
 Added `crates/audio-prototype/src/bin/wasapi-timing.rs` using the `wasapi` Rust crate. It opens the Windows default capture and render endpoints by default (optional endpoint indices are available), uses shared-mode polling, captures WASAPI packet timestamps and flags, samples the render audio clock/QPC and output padding, reports device periods and WASAPI stream-latency estimates, and keeps render output at digital silence. Capture buffers are held briefly in memory and discarded; no audio file is written.
 
 The diagnostic estimates the current capture-packet timestamp to next-render-presentation horizon by combining capture packet QPC timestamps with a render-clock QPC observation and output padding. These are intended to be in the same QPC time base. This remains a live pipeline estimate affected by shared-mode engine buffering and polling; it is not a calibrated acoustic round-trip or eardrum measurement. The diagnostic has been committed but has not yet been compiled or run on the user's Windows laptop.
+
+
+## Native WASAPI baseline — laptop microphone + EarPods output
+
+Command: `cargo run -p audio-prototype --bin wasapi-timing -- --input 0 --output 1 --seconds 30`
+
+- Capture: Microphone Array (Senary Audio), 48 kHz, stereo, 32-bit; 2,958 packets; 1,419,840 frames; all 2,958 capture QPC timestamps valid; zero timestamp errors; one data discontinuity.
+- Render: Headset (2-EarPods), 48 kHz, stereo, 32-bit; render clock frequency 384,000; zero QPC regressions.
+- Device periods: default 10 ms, minimum 3 ms for both endpoints.
+- Endpoint buffers: 1,920 frames (40 ms) for both endpoints under the initial four-period shared-mode request.
+- Render padding: min/mean/max 960 / 1,790.1 / 1,920 frames (20 / 37.3 / 40 ms).
+- Capture-to-render horizon estimate: min/mean/max 39.531 / 52.018 / 65.530 ms.
+
+Interpretation: The initial diagnostic requested four default device periods (40 ms) in shared mode. This deliberately conservative buffer setting materially inflated the endpoint queue. It is not evidence that the hardware itself has a 52 ms irreducible latency, and the horizon remains an uncalibrated pipeline estimate rather than acoustic round-trip latency.
+
+Follow-up implementation: reduce the shared-mode diagnostic request to one default device period (bounded below by the reported minimum period), and print the requested duration. Re-run the same command to see whether Windows/driver accepts or rounds the request and whether endpoint buffers/padding decrease. This is still a diagnostic change only; no ANC signal is generated.
