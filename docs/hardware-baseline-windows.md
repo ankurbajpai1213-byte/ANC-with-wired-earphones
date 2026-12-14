@@ -66,3 +66,21 @@ Both devices report support for U8, I16, I32 and F32 at 48,000 Hz, two channels.
 - Record device period/buffer configuration, stream start/stop timing, underruns and discontinuities.
 - For acoustic secondary-path validation, use a measurement microphone at a repeatable position close to the listening position. The inline EarPods microphone cannot supply that measurement.
 - Keep test tones at conservative levels, provide immediate stop/mute, and do not run adaptive anti-noise during feasibility measurements.
+
+## Silent full-duplex stream tests
+
+Both tests ran for 30 seconds with digital silence sent to the EarPods output. No audible probe or anti-noise was generated.
+
+### Laptop microphone input (index 0) + EarPods output (index 1)
+- Input: 48 kHz, 2 channels; 2,976 callbacks; 1,428,480 frames; average callback interval 10.007 ms; maximum 26.837 ms; 0 stream errors; RMS 0.033540.
+- Output: 48 kHz, 2 channels; 3,023 callbacks; 1,451,616 frames; average callback interval 10.001 ms; maximum 17.198 ms; 0 stream errors.
+
+### EarPods microphone input (index 1) + EarPods output (index 1)
+- Input: 48 kHz, 2 channels; 2,999 callbacks; 1,439,520 frames; average callback interval 10.000 ms; maximum 16.692 ms; 0 stream errors; RMS 0.002887.
+- Output: 48 kHz, 2 channels; 3,001 callbacks; 1,441,056 frames; average callback interval 10.002 ms; maximum 16.785 ms; 0 stream errors.
+
+### Interpretation
+- Both input/output combinations opened and ran concurrently for 30 seconds with no reported stream errors.
+- Callback intervals are scheduling observations, not device or acoustic latency.
+- RMS values from different microphone endpoints must not be compared as sensitivity measurements without gain calibration.
+- Next: collect CPAL per-stream capture and playback timestamps, then perform a calibrated loopback/impulse measurement. No ANC feasibility conclusion follows from silent stream stability alone.
