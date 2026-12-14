@@ -117,7 +117,15 @@ fn main() -> Result<()> {
             move |data: &[f32], _| {
                 if data.is_empty() || in_channels == 0 { return; }
                 let index = stage_in.load(Ordering::Relaxed);
-                if index >= n_stages { return; }
+                if index >= n_stages {
+                    if active_stage > 0 && active_stage < n_stages && frames_seen > 0 {
+                        let amplitude = 2.0 * (accum_i * accum_i + accum_q * accum_q).sqrt()
+                            / window_sum.max(1.0);
+                        magnitudes_in[active_stage].store((amplitude * 1_000_000_000.0) as u64, Ordering::Relaxed);
+                    }
+                    active_stage = index;
+                    return;
+                }
 
                 if index != active_stage {
                     if active_stage < n_stages && frames_seen > 0 && active_stage > 0 {
