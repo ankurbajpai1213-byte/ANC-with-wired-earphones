@@ -4,8 +4,8 @@ mod windows_impl {
     use clap::Parser;
     use std::time::{Duration, Instant};
     use wasapi::{
-        AudioClientProperties, DeviceEnumerator, Direction, SampleType, StreamMode, StreamOption,
-        initialize_mta,
+        initialize_mta, AudioClientProperties, DeviceEnumerator, Direction, SampleType, StreamMode,
+        StreamOption,
     };
 
     #[derive(Parser, Debug)]
@@ -40,7 +40,11 @@ mod windows_impl {
 
     impl Stats {
         fn new() -> Self {
-            Self { min: f64::INFINITY, max: f64::NEG_INFINITY, ..Self::default() }
+            Self {
+                min: f64::INFINITY,
+                max: f64::NEG_INFINITY,
+                ..Self::default()
+            }
         }
 
         fn add(&mut self, value: f64) {
@@ -65,7 +69,11 @@ mod windows_impl {
             } else {
                 0.0
             };
-            let mean = if self.samples > 0 { self.sum / self.samples as f64 } else { 0.0 };
+            let mean = if self.samples > 0 {
+                self.sum / self.samples as f64
+            } else {
+                0.0
+            };
             let min = if self.samples > 0 { self.min } else { 0.0 };
             let max = if self.samples > 0 { self.max } else { 0.0 };
             let clipped_pct = if self.samples > 0 {
@@ -80,10 +88,15 @@ mod windows_impl {
             println!("  peak absolute amplitude: {:.8}", self.peak);
             println!("  mean (DC offset): {:.8}", mean);
             println!("  min / max: {:.8} / {:.8}", min, max);
-            println!("  samples >= 0.999 full scale: {} ({:.5}%)", self.clipped, clipped_pct);
+            println!(
+                "  samples >= 0.999 full scale: {} ({:.5}%)",
+                self.clipped, clipped_pct
+            );
             println!("  non-finite samples: {}", self.non_finite);
-            println!("  discontinuities / timestamp errors: {} / {}",
-                self.discontinuities, self.timestamp_errors);
+            println!(
+                "  discontinuities / timestamp errors: {} / {}",
+                self.discontinuities, self.timestamp_errors
+            );
         }
     }
 
@@ -111,10 +124,13 @@ mod windows_impl {
             }
             (SampleType::Int, 24) => {
                 for chunk in bytes.chunks_exact(3) {
-                    let raw = (chunk[0] as i32)
-                        | ((chunk[1] as i32) << 8)
-                        | ((chunk[2] as i32) << 16);
-                    let signed = if raw & 0x0080_0000 != 0 { raw | !0x00ff_ffff } else { raw };
+                    let raw =
+                        (chunk[0] as i32) | ((chunk[1] as i32) << 8) | ((chunk[2] as i32) << 16);
+                    let signed = if raw & 0x0080_0000 != 0 {
+                        raw | !0x00ff_ffff
+                    } else {
+                        raw
+                    };
                     stats.add(signed as f64 / 8_388_608.0);
                 }
             }
@@ -136,13 +152,15 @@ mod windows_impl {
         bits: u16,
     ) -> Result<()> {
         loop {
-            let next_frames = client.get_next_packet_size()?
+            let next_frames = client
+                .get_next_packet_size()?
                 .context("Shared-mode capture did not report a packet size")?;
             if next_frames == 0 {
                 break;
             }
             let mut packet = vec![0u8; next_frames as usize * block_align];
-            let (frames, info) = client.read_from_device(&mut packet)
+            let (frames, info) = client
+                .read_from_device(&mut packet)
                 .context("Could not read microphone packet")?;
             if frames == 0 {
                 continue;
@@ -163,8 +181,11 @@ mod windows_impl {
             bail!("--seconds must be between 5 and 120.");
         }
 
-        initialize_mta().ok().context("Could not initialize COM MTA")?;
-        let enumerator = DeviceEnumerator::new().context("Could not create WASAPI device enumerator")?;
+        initialize_mta()
+            .ok()
+            .context("Could not initialize COM MTA")?;
+        let enumerator =
+            DeviceEnumerator::new().context("Could not create WASAPI device enumerator")?;
         let devices = enumerator.get_device_collection(Direction::Capture)?;
         let count = devices.get_nbr_devices()?;
         let device = if let Some(index) = args.input {
@@ -175,21 +196,31 @@ mod windows_impl {
         } else {
             enumerator.get_default_device(Direction::Capture)?
         };
-        let name = device.get_friendlyname().unwrap_or_else(|_| "<capture endpoint>".into());
+        let name = device
+            .get_friendlyname()
+            .unwrap_or_else(|_| "<capture endpoint>".into());
 
         // Two independent shared-mode clients read the same physical endpoint at once.
         // Only the Raw client receives AUDCLNT_STREAMOPTIONS_RAW; both use the same mix format.
-        let mut default_client = device.get_iaudioclient()
+        let mut default_client = device
+            .get_iaudioclient()
             .context("Could not activate default-mode capture client")?;
-        let mut raw_client = device.get_iaudioclient()
+        let mut raw_client = device
+            .get_iaudioclient()
             .context("Could not activate Raw-mode capture client")?;
-        let format = default_client.get_mixformat().context("Could not read microphone mix format")?;
-        let raw_format = raw_client.get_mixformat().context("Could not read Raw microphone mix format")?;
+        let format = default_client
+            .get_mixformat()
+            .context("Could not read microphone mix format")?;
+        let raw_format = raw_client
+            .get_mixformat()
+            .context("Could not read Raw microphone mix format")?;
         if format != raw_format {
             bail!("Default and Raw clients returned different mix formats; refusing an invalid comparison.");
         }
 
-        let sample_type = format.get_subformat().context("Unsupported microphone sample subtype")?;
+        let sample_type = format
+            .get_subformat()
+            .context("Unsupported microphone sample subtype")?;
         let bits = format.get_bitspersample();
         let channels = format.get_nchannels();
         let rate = format.get_samplespersec();
@@ -209,41 +240,64 @@ mod windows_impl {
         let default_buffer = default_period.max(default_min);
         let raw_buffer = raw_period.max(raw_min);
 
-        default_client.initialize_client(
-            &format,
-            Direction::Capture,
-            StreamMode::PollingShared { autoconvert: false, buffer_duration_hns: default_buffer },
-            None,
-        ).context("Could not initialize default-mode capture stream")?;
-        raw_client.initialize_client(
-            &raw_format,
-            Direction::Capture,
-            StreamMode::PollingShared { autoconvert: false, buffer_duration_hns: raw_buffer },
-            None,
-        ).context("Could not initialize Raw-mode capture stream")?;
+        default_client
+            .initialize_client(
+                &format,
+                Direction::Capture,
+                StreamMode::PollingShared {
+                    autoconvert: false,
+                    buffer_duration_hns: default_buffer,
+                },
+                None,
+            )
+            .context("Could not initialize default-mode capture stream")?;
+        raw_client
+            .initialize_client(
+                &raw_format,
+                Direction::Capture,
+                StreamMode::PollingShared {
+                    autoconvert: false,
+                    buffer_duration_hns: raw_buffer,
+                },
+                None,
+            )
+            .context("Could not initialize Raw-mode capture stream")?;
 
         let default_capture = default_client.get_audiocaptureclient()?;
         let raw_capture = raw_client.get_audiocaptureclient()?;
         println!("SIMULTANEOUS WASAPI DEFAULT vs RAW CAPTURE COMPARISON");
         println!("Input: {name}");
         println!("Format: {sample_type:?}, {bits} bits, {channels} channel(s), {rate} Hz");
-        println!("Default / Raw requested buffer: {:.3} / {:.3} ms",
-            default_buffer as f64 / 10_000.0, raw_buffer as f64 / 10_000.0);
+        println!(
+            "Default / Raw requested buffer: {:.3} / {:.3} ms",
+            default_buffer as f64 / 10_000.0,
+            raw_buffer as f64 / 10_000.0
+        );
         println!("Duration: {} seconds", args.seconds);
         println!("Keep the laptop, microphone and sound source stationary. Play the same steady source at a normal, safe volume.");
         println!("Raw means Windows requests AUDCLNT_STREAMOPTIONS_RAW; endpoint-specific always-on APO/driver/hardware processing may remain.");
         println!("No audio is saved. Samples are analyzed in memory and discarded.");
 
-        default_client.start_stream().context("Could not start default capture stream")?;
-        raw_client.start_stream().context("Could not start Raw capture stream")?;
+        default_client
+            .start_stream()
+            .context("Could not start default capture stream")?;
+        raw_client
+            .start_stream()
+            .context("Could not start Raw capture stream")?;
 
         let mut default_stats = Stats::new();
         let mut raw_stats = Stats::new();
         let start = Instant::now();
         let duration = Duration::from_secs(args.seconds);
         while start.elapsed() < duration {
-            drain_capture(&default_capture, &mut default_stats, block_align, sample_type, bits)
-                .context("Default capture failed")?;
+            drain_capture(
+                &default_capture,
+                &mut default_stats,
+                block_align,
+                sample_type,
+                bits,
+            )
+            .context("Default capture failed")?;
             drain_capture(&raw_capture, &mut raw_stats, block_align, sample_type, bits)
                 .context("Raw capture failed")?;
             std::thread::sleep(Duration::from_millis(2));
@@ -261,8 +315,11 @@ mod windows_impl {
             let default_rms = (default_stats.sum_squares / default_stats.samples as f64).sqrt();
             let raw_rms = (raw_stats.sum_squares / raw_stats.samples as f64).sqrt();
             if default_rms > 0.0 {
-                println!("\nRMS ratio Raw/Default: {:.4} ({:.2} dB)",
-                    raw_rms / default_rms, 20.0 * (raw_rms / default_rms).log10());
+                println!(
+                    "\nRMS ratio Raw/Default: {:.4} ({:.2} dB)",
+                    raw_rms / default_rms,
+                    20.0 * (raw_rms / default_rms).log10()
+                );
             } else {
                 println!("\nRMS ratio Raw/Default: unavailable (Default RMS is zero)");
             }
